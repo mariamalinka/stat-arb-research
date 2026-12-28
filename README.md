@@ -1,0 +1,55 @@
+# Does pairs trading still work in US stocks?
+
+A preregistered study of whether mean-reverting spreads between same-industry US stocks still earn
+a positive return after realistic costs, and whether an adaptive hedge ratio helps.
+
+**Status:** data stage. No backtest has been run, and there are no results yet. The hypotheses,
+rules and limits were fixed first, in [PREREGISTRATION.md](PREREGISTRATION.md).
+
+## Approach
+
+| Stage | Content | State |
+|---|---|---|
+| 1 | Data, quality checks, point-in-time universe | In progress |
+| 2 | Cost-aware backtester and distance baseline | Planned |
+| 3 | Cointegration and Kalman filter models, selection on 2013–2019 | Planned |
+| 4 | One run on the 2020–2025 holdout, report | Planned |
+
+## Run it
+
+Install [uv](https://docs.astral.sh/uv/), then:
+
+```
+uv sync
+uv run pytest             # needs no download: the tests use artificial prices
+uv run statarb data all   # downloads and prepares the data
+```
+
+The download covers several thousand stocks. If Yahoo stops answering, run the same command later
+and it continues where it stopped. Settings are in [configs/data.yaml](configs/data.yaml).
+
+| Step of `statarb data` | Result |
+|---|---|
+| `candidates` | Common stocks listed today, plus former S&P 500 members |
+| `download` | One read-only price file per stock, with checksum and download time |
+| `factors` | Daily Fama-French factors and momentum |
+| `check` | Every data problem found, including moves above 40% to review by hand |
+| `coverage` | How many former S&P 500 members have no prices |
+| `universe` | The 300 most liquid stocks at the start of each month |
+
+## Design choices
+
+- **No look-ahead.** Decisions for a date use only earlier sessions. A test scrambles all later
+  prices and checks that nothing changes.
+- **Prices as traded.** Yahoo restates old prices after every split. The $5 price rule uses prices
+  with those splits undone, because otherwise a future split could remove a stock from the past.
+- **Reproducible data.** Yahoo's history changes without notice, so raw files are never overwritten
+  and each result can be tied to a checksum of the whole snapshot.
+
+## Limitations
+
+The data is free and incomplete: many companies that failed or were taken over are missing. Results
+will be an optimistic estimate, and the size of the gap is measured rather than ignored. Daily data
+cannot show intraday execution, market impact or real borrow availability.
+
+Raw data is not included, because its terms do not allow redistribution.

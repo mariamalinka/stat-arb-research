@@ -1,0 +1,54 @@
+[project]
+name = "statarb"
+version = "0.1.0"
+description = "A preregistered study of pairs trading in liquid US equities"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "exchange-calendars>=4.13.4",
+    "lxml>=6.2.1",
+    "numpy>=2.4.6",
+    "pandas>=3.1.2",
+    "pyarrow>=27.0.0",
+    "pyyaml>=6.0.5",
+    "yfinance>=1.9.0",
+]
+
+[project.scripts]
+statarb = "statarb.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/statarb"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "NPY", "PD", "RUF", "SIM"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["yfinance.*", "exchange_calendars.*", "pyarrow.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.179.0",
+    "mypy>=2.5.0",
+    "pandas-stubs>=3.1.2.261202",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "types-pyyaml>=6.0.12.20261226",
+]
