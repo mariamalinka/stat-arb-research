@@ -1,0 +1,21 @@
+# Data and universe settings. These are part of the preregistered design:
+# a change after the first backtest needs an entry under "Amendments" in PREREGISTRATION.md.
+snapshot: yahoo-2026-12
+start: 2004-01-01
+end: 2025-12-31 # inclusive
+
+download:
+  batch_size: 50
+  pause_seconds: 2.0
+  max_attempts: 3
+
+quality:
+  max_abs_move: 0.40 # larger daily moves go to the manual review list
+  stale_run: 5 # sessions in a row with the same close and no volume
+
+universe:
+  size: 300
+  lookback_months: 12
+  min_price: 5.0 # nominal price, as traded on the day
+  shortlist_size: 500 # names per date whose industry is looked up
+  first_formation: 2005-01-01
