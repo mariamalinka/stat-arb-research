@@ -139,3 +139,25 @@ calm years, and August 2007. These are reported whatever they show, and they do 
   arithmetic of the event and two, which could not be verified, with the market return. The other
   days had no split and almost all had unusually high volume, so they are kept. Match Group is
   excluded, because Yahoo shows the history of its former parent under its ticker.
+- **29 December 2026, before any cointegration or Kalman model was run on real data.** Details the
+  plan had left open for M1 to M4:
+  - *Prices.* The models use the logarithm of the total return index, so dividends are included.
+  - *Cointegration test.* Engle-Granger with a constant and one lagged difference in the residual
+    test. The order of the two stocks with the lower p-value sets which one is the dependent
+    variable. The higher p-value is used for the ranking, as planned.
+  - *Hedge ratio limits.* A pair needs a formation hedge ratio between 1/3 and 3. Outside that range
+    the trade is mostly a bet on one stock. If a later hedge ratio reaches zero, the position is
+    closed.
+  - *Position size.* The two legs are in the proportion 1 : hedge ratio and add up to $2 per $1 of
+    committed capital, the same as in M0.
+  - *M1* keeps the formation mean, standard deviation and hedge ratio. Its shares stay fixed until
+    the exit.
+  - *M2* re-estimates all three every day on the latest 60 sessions. *M3* standardises the
+    one-step-ahead forecast error by the standard deviation the filter predicts for it. In both, an
+    open position is rebalanced to the current hedge ratio every day, and the trades are charged.
+  - *M4* applies the speed filter to the formation residual before the 20 best pairs are taken.
+  - *Deflated Sharpe ratio.* Computed on daily net returns at base costs, with all 15
+    configurations as trials.
+  - *Bootstrap.* Applied to monthly returns.
+  - *Holdout run.* One command runs the selected configuration, plus M2 and M3 at a threshold of
+    2.0, which H2 needs. It refuses to run a second time.
