@@ -7,6 +7,7 @@
 | `selection.json`, `selection.md` | The choice made on 2013–2019, written before the holdout run |
 | `holdout.json` | The single run on 2020–2025 from the tag `holdout-freeze`, as the program wrote it |
 | `selection-2.json`, `selection-2.md` | The second study: three repaired strategies |
+| `forward-2026.json` | The single run on 2026 from the tag `forward-freeze` |
 | `robustness.json` | The planned stress tests |
 
 In the log, the period `seen` is 2020–2025 again, for strategies designed after the holdout run. It is

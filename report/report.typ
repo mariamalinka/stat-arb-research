@@ -2,6 +2,7 @@
 #let selection = json("../experiments/selection.json")
 #let robust = json("../experiments/robustness.json")
 #let numbers = json("numbers.json")
+#let forward = json("../experiments/forward-2026.json")
 
 #let fixed(x, digits) = {
   let text = str(calc.round(calc.abs(x), digits: digits))
@@ -55,7 +56,7 @@
   so in the next. In the formation year about #pct(numbers.persistence.development.selected_before)
   of the selected pairs passed a 5% test. In the following year only
   #pct(numbers.persistence.development.selected_after) did. The choice of pairs was mostly luck. A
-  second study with three repaired strategies did not find a profit either.
+  second study with three repaired strategies did not find a profit either, and the original strategy lost money in a separate test on 2026.
 ]
 
 = Question and rules
@@ -346,6 +347,21 @@ return than it saves. Using every pair or a whole industry leaves almost nothing
 but they were not the reason for the missing profit. No further variants were tried, because after 18
 configurations the next good-looking one would most likely be luck.
 
+= A fresh year: 2026
+
+The strategy chosen by the second study, again M2, had one test on data that no part of this work had
+used. The code was tagged and published before any 2026 price was downloaded, and run once on
+2 January to 28 December 2026.
+
+It lost #bps(calc.abs(forward.metrics.monthly_mean.base)) bps a month after costs and
+#bps(calc.abs(forward.metrics.monthly_mean.gross)) before costs. The net Sharpe ratio was
+#num(forward.sharpe.mean), with a 95% interval from #num(forward.sharpe.low) to
+#num(forward.sharpe.high). The hypothesis of a positive return is *not supported*. One year is too short to
+prove that the strategy loses money, but it gives no sign of a hidden profit either.
+
+All 40 daily moves above 40% and the spin-offs were checked by hand before the run. They were
+real, and no price was corrected.
+
 = Limitations
 
 - *Power.* With six years of data, the standard error of a yearly Sharpe ratio is about 0.41. A true
@@ -357,12 +373,12 @@ configurations the next good-looking one would most likely be luck.
 - *Scope.* The result covers the 300 most liquid US stocks, pairs within one industry and these
   rules. It says little about smaller stocks, faster trading or more refined baskets of stocks.
 - *Known data.* Published studies cover part of 2020–2025, so the holdout was not perfectly unseen.
-- *Same-day record.* Both preregistrations, the trial runs and the holdout run are dated the same day.
-  The commit order documents the sequence, but there is no independent timestamp.
+- *Same-day record.* Everything up to the 2026 test was committed within one day. For the 2020–2025
+  run, only the commit order documents the sequence. The 2026 code was published on GitHub first.
 
 = Conclusion
 
-Simple pairs trading in liquid US stocks did not earn a reliable return after costs in 2020–2025.
+Simple pairs trading in liquid US stocks did not earn a reliable return after costs in 2020–2025, and lost money in 2026.
 The adaptive Kalman hedge made it worse, and three planned repairs did not help. The more useful finding is the reason. Choosing the best 20
 of several hundred pairs on one year of prices mostly selects luck, and the apparent speed of mean
 reversion is largely an artefact of that choice. A better version would need a reason for a

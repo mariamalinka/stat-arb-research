@@ -1,6 +1,6 @@
 # Does pairs trading still work in US stocks?
 
-A preregistered study of 2020–2025. **Short answer: not reliably, once costs are paid.**
+A preregistered study of 2020–2025, with a fresh test on 2026. **Short answer: not reliably, once costs are paid.**
 
 ![Cumulative return of the selected strategy before and after costs, 2005 to 2025](report/figures/cumulative.svg)
 
@@ -32,8 +32,12 @@ trade, trading every same-industry pair, and trading each stock against its indu
 money after costs in 2013–2019 ([results](experiments/selection-2.md)). The weaknesses were real, but
 they were not the reason for the missing profit.
 
-**Next:** the selected strategy gets one test on 2026, a year that no part of this work has used. Its
-code is tagged `forward-freeze` and was published before the 2026 prices were downloaded.
+## Fresh test on 2026
+
+The selected strategy then ran once on 2026, a year that no part of this work had used. Its code was
+tagged (`forward-freeze`) and pushed before the 2026 prices were downloaded. It lost 28 bps per month
+after costs: net Sharpe ratio −0.66, 95% interval −2.61 to 1.32. One year is too short to prove a loss,
+but there is no sign of a hidden profit.
 
 ## How the answer was reached
 
@@ -56,7 +60,6 @@ uv sync
 uv run pytest             # needs no download: the tests use artificial prices
 uv run statarb data all   # downloads and prepares the data
 uv run statarb backtest configs/strategies/m2_t20.yaml --period validation
-uv run statarb forward    # the one test on 2026, see PREREGISTRATION-2.md
 uv run statarb report     # needs all saved backtests
 ```
 
