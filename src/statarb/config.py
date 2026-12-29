@@ -38,11 +38,19 @@ class UniverseConfig:
 
 
 @dataclass(frozen=True)
+class ReturnFix:
+    date: date
+    value: float
+    reason: str
+
+
+@dataclass(frozen=True)
 class ManualConfig:
     """Corrections of source errors, each explained in the configuration file."""
 
     exclude: dict[str, str]
     profiles: dict[str, dict[str, str]]
+    returns: dict[str, list[ReturnFix]]
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,35 @@ class DataConfig:
             raise ValueError("start must be before end")
 
 
+def _manual(raw: dict[str, Any]) -> ManualConfig:
+    fixes = {t: [ReturnFix(**f) for f in items] for t, items in raw["returns"].items()}
+    return ManualConfig(exclude=raw["exclude"], profiles=raw["profiles"], returns=fixes)
+
+
+@dataclass(frozen=True)
+class StrategyConfig:
+    """One of the preregistered configurations."""
+
+    name: str
+    model: str
+    entry_threshold: float
+    pairs: int
+    formation_months: int
+    trading_months: int
+    delay: int
+
+    def __post_init__(self) -> None:
+        if self.model not in {"distance"}:
+            raise ValueError(f"unknown model {self.model!r}")
+        if self.delay < 1:
+            raise ValueError("a signal cannot be traded at the price that produced it")
+
+
+def load_strategy_config(path: Path) -> StrategyConfig:
+    raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return StrategyConfig(name=path.stem, **raw)
+
+
 def load_data_config(path: Path) -> DataConfig:
     """Read a data configuration. Unknown or missing keys raise an error."""
     raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -69,6 +106,6 @@ def load_data_config(path: Path) -> DataConfig:
             "download": DownloadConfig(**raw["download"]),
             "quality": QualityConfig(**raw["quality"]),
             "universe": UniverseConfig(**raw["universe"]),
-            "manual": ManualConfig(**raw["manual"]),
+            "manual": _manual(raw["manual"]),
         }
     )

@@ -1,18 +1,23 @@
-"""Command line entry point: `statarb data <step>`."""
+"""Command line entry point: `statarb data <step>` and `statarb backtest <config>`."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import urllib.request
 from pathlib import Path
 
 import pandas as pd
 
-from statarb.config import DataConfig, load_data_config
+from statarb.backtest import run_backtest
+from statarb.config import DataConfig, load_data_config, load_strategy_config
 from statarb.data import candidates, coverage, factors, prices, profiles, quality, universe
 from statarb.data.calendar import trading_sessions
 from statarb.data.store import RawStore
+from statarb.metrics import summarise
+from statarb.returns import PERIODS, load_returns, period_dates
+from statarb.trials import log_trial
 
 log = logging.getLogger("statarb")
 
@@ -119,6 +124,9 @@ class Pipeline:
             company_profiles,
             self.config.universe,
         )
+        shared = universe.shared_histories(panel, table)
+        if shared:
+            raise ValueError(f"tickers with the same price history, exclude one of each: {shared}")
         table.to_parquet(self.out / "universe.parquet")
         review = quality.items_to_review(issues, table)
         review.to_csv(self.out / "items_to_review.csv", index=False)
@@ -130,17 +138,52 @@ class Pipeline:
         return pd.read_csv(self.out / "candidates.csv", dtype=str, keep_default_na=False)
 
 
+def backtest(
+    config: DataConfig, data_dir: Path, strategy: Path, period: str, log_path: Path
+) -> None:
+    """Run one configuration on one period and add it to the trial log."""
+    start, end = period_dates(period)
+    pipeline = Pipeline(config, data_dir)
+    members = pd.read_parquet(pipeline.out / "universe.parquet")
+    members = members[members["formation_date"] <= end]
+    store = RawStore(pipeline.raw)
+    sessions = trading_sessions(config.start, end.date())
+    returns = load_returns(store, members["ticker"].unique(), sessions, config.manual.returns)
+
+    settings = load_strategy_config(strategy)
+    result = run_backtest(returns, members, settings, start, end)
+    market = pd.read_parquet(pipeline.out / "factors.parquet")["mkt_rf"]
+    metrics = summarise(result, market)
+    log_trial(log_path, settings, period, store.checksum(), metrics)
+
+    folder = pipeline.out / "backtests" / f"{settings.name}-{period}"
+    folder.mkdir(parents=True, exist_ok=True)
+    result.daily.to_parquet(folder / "daily.parquet")
+    result.trades.to_parquet(folder / "trades.parquet")
+    result.pairs.to_parquet(folder / "pairs.parquet")
+    log.info("%s on %s:\n%s", settings.name, period, json.dumps(metrics, indent=1))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="statarb", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     data = commands.add_parser("data", help="download, check and prepare the data")
     data.add_argument("step", choices=[*STEPS, "all"])
-    data.add_argument("--config", type=Path, default=Path("configs/data.yaml"))
-    data.add_argument("--data-dir", type=Path, default=Path("data"))
+    test = commands.add_parser("backtest", help="run one strategy configuration")
+    test.add_argument("strategy", type=Path, help="a file in configs/strategies")
+    test.add_argument("--period", choices=[*PERIODS, "holdout"], default="development")
+    test.add_argument("--log", type=Path, default=Path("experiments/trials.jsonl"))
+    for command in (data, test):
+        command.add_argument("--config", type=Path, default=Path("configs/data.yaml"))
+        command.add_argument("--data-dir", type=Path, default=Path("data"))
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    pipeline = Pipeline(load_data_config(args.config), args.data_dir)
+    config = load_data_config(args.config)
+    if args.command == "backtest":
+        backtest(config, args.data_dir, args.strategy, args.period, args.log)
+        return
+    pipeline = Pipeline(config, args.data_dir)
     for step in STEPS if args.step == "all" else [args.step]:
         log.info("step: %s", step)
         getattr(pipeline, step)()

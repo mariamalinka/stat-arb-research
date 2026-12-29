@@ -1,0 +1,226 @@
+"""The backtester.
+
+Conventions, shared by all models:
+
+- A signal uses prices up to the close of day t. It is traded at the close of day t + delay, and
+  earns its first return on the day after that.
+- A pair has $1 of committed capital. A trade opens with $1 long and $1 short, and the shares then
+  stay fixed until the exit. Gains are not reinvested.
+- Every position is closed at the last close of its trading window.
+
+The simulation records what was traded and what was borrowed. Costs are proportional to these, so
+they are applied afterwards and one simulation covers every cost scenario.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from statarb.config import StrategyConfig
+from statarb.selection import distance_pairs, same_industry_pairs, spread_zscore
+
+SESSIONS_PER_YEAR = 252
+DELISTING_RETURN = -0.30  # assumed loss on a long leg whose prices stop
+
+
+@dataclass(frozen=True)
+class Costs:
+    """Cost of a one-way trade in one leg, and the annual fee for borrowed shares."""
+
+    trade: float
+    borrow: float
+
+
+SCENARIOS = {
+    "gross": Costs(0.0, 0.0),
+    "low": Costs(0.0002, 0.0025),
+    "base": Costs(0.0005, 0.0050),
+    "double": Costs(0.0010, 0.0100),
+    "severe": Costs(0.0020, 0.0300),
+}
+
+
+def signal(zscore: np.ndarray, threshold: float) -> np.ndarray:
+    """The wanted position after each close: 1 is long a and short b, -1 the reverse, 0 none.
+
+    Open beyond the threshold, close when the spread reaches its mean.
+    """
+    wanted = np.zeros(len(zscore), dtype=np.int64)
+    state = 0
+    for t, z in enumerate(zscore):
+        if state * z >= 0:  # no position, or the spread has crossed its mean
+            state = 0
+            if abs(z) > threshold:
+                state = -int(np.sign(z))
+        wanted[t] = state
+    return wanted
+
+
+def simulate_pair(
+    returns_a: np.ndarray,
+    returns_b: np.ndarray,
+    wanted: np.ndarray,
+    delay: int,
+    closes: bool = True,
+    last_prices: tuple[int, int] | None = None,
+) -> pd.DataFrame:
+    """Trade one pair through its window.
+
+    `closes` says whether the last row is the end of the trading window. It is False when the
+    data ends first, and an open position is then only marked to market. `last_prices` gives the
+    row of each stock's final price, for stocks that disappear during the window.
+
+    Returns one row per day: the value of both legs after trading, cash before costs, the gross
+    profit, the dollars traded and the dollars held short overnight.
+    """
+    size = len(wanted)
+    ends = last_prices or (size, size)
+    legs = [(np.nan_to_num(returns_a), ends[0] + 1), (np.nan_to_num(returns_b), ends[1] + 1)]
+    last = size - 1
+    value = [0.0, 0.0]
+    cash = 0.0
+    state = 0
+    rows = np.zeros((size, 6))
+    for t in range(size):
+        short = -sum(min(v, 0.0) for v in value)
+        profit = 0.0
+        delisted = False
+        for i, (returns, end) in enumerate(legs):
+            change = returns[t]
+            if t == end:
+                delisted = True
+                change = DELISTING_RETURN if value[i] > 0 else 0.0
+            delisted = delisted or t > end
+            profit += value[i] * change
+            value[i] *= 1 + change
+        target = int(wanted[t - delay]) if t >= delay else 0
+        if delisted or (closes and t == last):
+            target = 0
+        traded = 0.0
+        if target != state:
+            new = [float(target), -float(target)]
+            traded = sum(abs(n - v) for n, v in zip(new, value, strict=True))
+            cash -= sum(n - v for n, v in zip(new, value, strict=True))
+            value, state = new, target
+        rows[t] = (value[0], value[1], cash, profit, traded, short)
+    return pd.DataFrame(rows, columns=["value_a", "value_b", "cash", "gross", "traded", "short"])
+
+
+@dataclass(frozen=True)
+class Result:
+    """Daily totals per portfolio, and every trade."""
+
+    daily: pd.DataFrame  # indexed by (formation_date, date): gross, traded, short, open
+    trades: pd.DataFrame
+    pairs: pd.DataFrame
+
+    def returns(self, costs: Costs) -> pd.Series:
+        """Daily strategy return on committed capital, averaged over the overlapping portfolios."""
+        frame = self.daily
+        borrow = costs.borrow / SESSIONS_PER_YEAR * frame["short"]
+        net = frame["gross"] - costs.trade * frame["traded"] - borrow
+        return net.groupby(level="date").mean().rename("return")
+
+
+def run_backtest(
+    returns: pd.DataFrame,
+    universe: pd.DataFrame,
+    config: StrategyConfig,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+) -> Result:
+    """Form a portfolio at every formation date and trade it for the trading window.
+
+    Portfolios formed shortly before `start` are included, because their windows reach into the
+    period. Only days within the period are kept.
+    """
+    if returns.index[-1] > end:
+        raise ValueError("returns reach beyond the period; cut them first")
+    sessions = pd.DatetimeIndex(returns.index)
+    first = start - pd.DateOffset(months=config.trading_months)
+    last_price = {t: int(np.flatnonzero(returns[t].notna())[-1]) for t in returns}
+    formation_dates = universe["formation_date"].drop_duplicates()
+    formation_dates = formation_dates[(formation_dates > first) & (formation_dates <= end)]
+
+    daily, trades, chosen = [], [], []
+    for date in formation_dates:
+        in_formation = (sessions >= date - pd.DateOffset(months=config.formation_months)) & (
+            sessions < date
+        )
+        window_end = date + pd.DateOffset(months=config.trading_months)
+        in_trading = (sessions >= date) & (sessions < window_end)
+        closes = bool((sessions >= window_end).any())
+
+        candidates = same_industry_pairs(universe[universe["formation_date"] == date])
+        names = sorted({t for pair in candidates for t in pair})
+        pairs = distance_pairs(returns.loc[in_formation, names], candidates, config.pairs)
+        pairs.insert(0, "formation_date", date)
+        chosen.append(pairs)
+
+        days = sessions[in_trading]
+        history = returns.loc[in_formation | in_trading]
+        total = np.zeros((len(days), 4))
+        offset = int(np.flatnonzero(in_trading)[0])
+        columns = (pairs[c].tolist() for c in ("a", "b", "mean", "std"))
+        for name_a, name_b, mean, std in zip(*columns, strict=True):
+            a, b = history[name_a].to_numpy(), history[name_b].to_numpy()
+            zscore = spread_zscore(a, b, mean, std)[-len(days) :]
+            wanted = signal(zscore, config.entry_threshold)
+            result = simulate_pair(
+                a[-len(days) :],
+                b[-len(days) :],
+                wanted,
+                config.delay,
+                closes,
+                (last_price[name_a] - offset, last_price[name_b] - offset),
+            )
+            is_open = result["value_a"].to_numpy() != 0
+            total += np.column_stack([result[["gross", "traded", "short"]].to_numpy(), is_open])
+            trades.extend(_trades(result, days, date, name_a, name_b, wanted, config.delay))
+        frame = pd.DataFrame(total / len(pairs), columns=["gross", "traded", "short", "open"])
+        frame.index = pd.MultiIndex.from_product([[date], days], names=["formation_date", "date"])
+        daily.append(frame)
+
+    table = pd.concat(daily)
+    table = table[table.index.get_level_values("date") >= start]
+    return Result(table, pd.DataFrame(trades), pd.concat(chosen, ignore_index=True))
+
+
+def _trades(
+    result: pd.DataFrame,
+    days: pd.DatetimeIndex,
+    formation_date: pd.Timestamp,
+    a: str,
+    b: str,
+    wanted: np.ndarray,
+    delay: int,
+) -> list[dict[str, object]]:
+    """Summarise each completed or still open trade of one pair."""
+    side = np.sign(result["value_a"].to_numpy()).astype(int)
+    profit = result["gross"].to_numpy()
+    trades: list[dict[str, object]] = []
+    entry: int | None = None
+    for t in range(len(side)):
+        before = side[t - 1] if t else 0
+        if side[t] == before:
+            continue
+        if entry is not None:
+            by_signal = t >= delay and wanted[t - delay] != before
+            trades.append(
+                {
+                    "formation_date": formation_date,
+                    "a": a,
+                    "b": b,
+                    "side": before,
+                    "entry": days[entry],
+                    "exit": days[t],
+                    "sessions": t - entry,
+                    "gross": profit[entry + 1 : t + 1].sum(),
+                    "converged": by_signal,
+                }
+            )
+        entry = t if side[t] != 0 else None
+    return trades

@@ -20,7 +20,7 @@ start: 2004-01-01
 end: 2005-12-31
 download: {batch_size: 7, pause_seconds: 0.0, max_attempts: 1}
 quality: {max_abs_move: 0.40, stale_run: 5, max_split_day_dividend: 0.05}
-manual: {exclude: {TAA: test}, profiles: {}}
+manual: {exclude: {TAA: test}, profiles: {}, returns: {}}
 universe:
   {size: 10, lookback_months: 12, min_price: 5.0, shortlist_size: 20, first_formation: 2005-01-01}
 """

@@ -14,6 +14,7 @@ from statarb.data.universe import (
     build_universe,
     formation_dates,
     rank_by_liquidity,
+    shared_histories,
 )
 
 NAMES = [f"S{i:02d}" for i in range(12)]
@@ -114,6 +115,19 @@ def test_one_share_class_and_us_operating_companies_only(
     table = select(frames, sessions, universe_config, company, profiles)
     assert not set(order[2:]) & set(table["ticker"])
     assert not table.duplicated(["formation_date", "company"]).any()
+
+
+def test_shared_price_history_is_found(
+    frames: Frames, sessions: pd.DatetimeIndex, universe_config: UniverseConfig
+) -> None:
+    leader = select(frames, sessions, universe_config)["ticker"].iloc[0]
+    copied = {**frames, "COPY": frames[leader]}
+    company = {**COMPANY, "COPY": "COPY"}
+    profiles = {**PROFILES, "COPY": SOFTWARE}
+    table = select(copied, sessions, universe_config, company, profiles)
+    panel = Panel.build(copied, sessions)
+    assert shared_histories(panel, table) == [("COPY", leader)]
+    assert shared_histories(panel, select(frames, sessions, universe_config)) == []
 
 
 def test_too_few_stocks_is_an_error(

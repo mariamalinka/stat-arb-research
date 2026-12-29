@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from statarb.config import UniverseConfig
@@ -99,3 +100,20 @@ def build_universe(
         kept["rank"] = kept.index + 1
         selected.append(kept)
     return pd.concat(selected, ignore_index=True)
+
+
+def shared_histories(panel: Panel, universe: pd.DataFrame) -> list[tuple[str, str]]:
+    """Pairs of selected tickers that are really one price history.
+
+    After a corporate split-up, Yahoo can show the old company's prices under two tickers. Such a
+    pair would look like perfect mean reversion.
+    """
+    changes = panel.nominal_close.pct_change(fill_method=None)
+    found: set[tuple[str, str]] = set()
+    for date, group in universe.groupby("formation_date"):
+        names = sorted(group["ticker"])
+        window = changes.loc[changes.index < date, names].tail(240)
+        correlation = np.triu(np.corrcoef(window.fillna(0.0).to_numpy().T), 1)
+        rows, columns = np.nonzero(correlation > 0.999)
+        found |= {(names[i], names[j]) for i, j in zip(rows, columns, strict=True)}
+    return sorted(found)
