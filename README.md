@@ -6,7 +6,7 @@ A preregistered study of 2020–2025. **Short answer: not reliably, once costs a
 
 *The strategy selected on 2013–2019. Only the shaded years are a fair test.*
 
-**[Read the six-page report](report/report.pdf)**
+**[Read the report](report/report.pdf)**
 
 ## Result
 
@@ -24,6 +24,16 @@ they were chosen, and 5% passed it in the year after. In the holdout, the strate
 well inside the range of 20 runs with pairs drawn at random from the same industries.
 
 ![Share of pairs that pass a cointegration test in the formation year and the year after](report/figures/persistence.svg)
+
+## Can it be repaired?
+
+A [second preregistered study](PREREGISTRATION-2.md) tried three repairs: freezing the hedge during a
+trade, trading every same-industry pair, and trading each stock against its industry. All three lost
+money after costs in 2013–2019 ([results](experiments/selection-2.md)). The weaknesses were real, but
+they were not the reason for the missing profit.
+
+**Next:** the selected strategy gets one test on 2026, a year that no part of this work has used. Its
+code is tagged `forward-freeze` and was published before the 2026 prices were downloaded.
 
 ## How the answer was reached
 
@@ -46,6 +56,7 @@ uv sync
 uv run pytest             # needs no download: the tests use artificial prices
 uv run statarb data all   # downloads and prepares the data
 uv run statarb backtest configs/strategies/m2_t20.yaml --period validation
+uv run statarb forward    # the one test on 2026, see PREREGISTRATION-2.md
 uv run statarb report     # needs all saved backtests
 ```
 

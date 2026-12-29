@@ -54,7 +54,8 @@
   *Why.* Pairs that looked cointegrated in one year were hardly more likely than other pairs to look
   so in the next. In the formation year about #pct(numbers.persistence.development.selected_before)
   of the selected pairs passed a 5% test. In the following year only
-  #pct(numbers.persistence.development.selected_after) did. The choice of pairs was mostly luck.
+  #pct(numbers.persistence.development.selected_after) did. The choice of pairs was mostly luck. A
+  second study with three repaired strategies did not find a profit either.
 ]
 
 = Question and rules
@@ -305,6 +306,46 @@ Overall, #pct(numbers.outcomes.holdout.winners) of the holdout trades made money
 earned #pct(numbers.outcomes.holdout.gain_converged, digits: 1) on average. The others lost
 #pct(calc.abs(numbers.outcomes.holdout.gain_other), digits: 1).
 
+= A second study: can it be repaired?
+
+The weaknesses above suggest repairs, so a second study was preregistered with three new strategies
+and the same rules otherwise. R1 freezes the hedge ratio and the mean on the day a trade opens. R2 does the same
+and trades every same-industry pair instead of the best 20. R3 trades each stock against
+the average of the other stocks in its industry.
+
+#let t = numbers.trials
+#let repaired(label, name, last) = (
+  [#label],
+  bps(t.at(name).development.monthly_mean.base),
+  bps(t.at(name).validation.monthly_mean.gross),
+  bps(t.at(name).validation.monthly_mean.base),
+  num(t.at(name).validation.sharpe.base),
+  bps(t.at(name).at(last).monthly_mean.base),
+)
+#figure(
+  table(
+    columns: (1fr, auto, auto, auto, auto, auto),
+    align: (left, right, right, right, right, right),
+    rule,
+    table.header(
+      [], [*2005–2012*\ net], [*2013–2019*\ before costs], [*2013–2019*\ net], [*2013–2019*\ net Sharpe], [*2020–2025*\ net, not a test],
+    ),
+    thin,
+    ..repaired("M2, rolling OLS", "m2_t20", "holdout"),
+    ..repaired("R1, frozen hedge", "r1", "seen"),
+    ..repaired("R2, frozen hedge, every pair", "r2", "seen"),
+    ..repaired("R3, stock against its industry", "r3", "seen"),
+    rule,
+  ),
+  caption: [The second study, in basis points per month. R1 to R3 were designed after 2020–2025 had been
+  seen, so the last column cannot test them.],
+)
+
+None of the repairs works, and by the selection rule M2 stays the best choice. Freezing the hedge halves the trading but gives up more
+return than it saves. Using every pair or a whole industry leaves almost nothing before costs. The weaknesses were real,
+but they were not the reason for the missing profit. No further variants were tried, because after 18
+configurations the next good-looking one would most likely be luck.
+
 = Limitations
 
 - *Power.* With six years of data, the standard error of a yearly Sharpe ratio is about 0.41. A true
@@ -314,15 +355,15 @@ earned #pct(numbers.outcomes.holdout.gain_converged, digits: 1) on average. The 
 - *Execution.* Closing prices are not guaranteed fills. Daily data cannot show market impact or
   whether shares could be borrowed. Nothing here is ready to trade.
 - *Scope.* The result covers the 300 most liquid US stocks, pairs within one industry and these
-  rules. It says little about smaller stocks, faster trading or baskets of stocks.
+  rules. It says little about smaller stocks, faster trading or more refined baskets of stocks.
 - *Known data.* Published studies cover part of 2020–2025, so the holdout was not perfectly unseen.
-- *Same-day record.* The preregistration, the trial runs and the holdout run are dated the same day.
+- *Same-day record.* Both preregistrations, the trial runs and the holdout run are dated the same day.
   The commit order documents the sequence, but there is no independent timestamp.
 
 = Conclusion
 
 Simple pairs trading in liquid US stocks did not earn a reliable return after costs in 2020–2025.
-The adaptive Kalman hedge made it worse. The more useful finding is the reason. Choosing the best 20
+The adaptive Kalman hedge made it worse, and three planned repairs did not help. The more useful finding is the reason. Choosing the best 20
 of several hundred pairs on one year of prices mostly selects luck, and the apparent speed of mean
 reversion is largely an artefact of that choice. A better version would need a reason for a
 pair to stay together that does not come from the same prices.
