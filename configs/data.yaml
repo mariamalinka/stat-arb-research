@@ -25,7 +25,25 @@ universe:
 manual:
   exclude:
     BRK-A: Yahoo's volume is about 100 times too high in many years; BRK-B stands for the company
+    MTCH: Yahoo shows IAC's history under this ticker before 2020, the same prices as PPLI
   profiles:
     FISV: # Yahoo returned an empty profile in December 2026
       industry: Information Technology Services
       country: United States
+  # Daily total returns that Yahoo gets wrong. Two arithmetic tests found them. If the split ratio
+  # alone already accounts for the dividend, the event is counted twice. If a reverse split falls
+  # on the same day, the dividend is in the old share units and has to be scaled up.
+  returns:
+    ABT:
+      - {date: 2004-05-03, value: 0.028, reason: "Hospira spin-off counted twice (was +10.4%)"}
+    DHR:
+      - {date: 2016-07-05, value: 0.036, reason: "Fortive spin-off counted twice (was +61.2%)"}
+    EXPE:
+      - {date: 2011-12-21, value: 0.018, reason: "TripAdvisor spin-off in old units (was -33.6%)"}
+    TMUS:
+      - {date: 2013-05-01, value: 0.041, reason: "Cash payment in old units (was -15.8%)"}
+    # The adjustment could not be verified, so the market return of the day is used.
+    ITT:
+      - {date: 2011-11-01, value: -0.029, reason: "Three-way split-up (was +24.3%)"}
+    DD:
+      - {date: 2019-06-03, value: -0.003, reason: "Corteva spin-off (was +17.8%)"}

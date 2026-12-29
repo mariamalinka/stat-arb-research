@@ -123,3 +123,19 @@ calm years, and August 2007. These are reported whatever they show, and they do 
 - **29 December 2026, before any backtest.** Two source errors are corrected by hand in
   `configs/data.yaml`: Berkshire's class A volume and Fiserv's missing profile. The review list now
   also covers spin-offs entered as both a split and a dividend.
+- **29 December 2026, before any backtest.** Details the plan had left open:
+  - *Committed capital.* Each pair has $1. A trade opens with $1 long and $1 short, and the shares
+    stay fixed until the exit unless the model rebalances. Gains are not reinvested, so a month's
+    return is the sum of its days. The strategy return is the average over the overlapping
+    portfolios, with idle pairs counted at zero.
+  - *Sharpe ratio.* Mean over standard deviation of daily net returns, times √252.
+  - *M0 signal.* The spread is the difference between the two normalised total return indices, both
+    set to 1 at the start of the formation window. Its mean and standard deviation come from the
+    formation window.
+  - *Period edges.* A period includes the portfolios that were formed before it and still trade in
+    it. A position still open on the last day of the period is marked to market.
+- **29 December 2026, before any backtest.** All 182 suspicious days were reviewed. Six returns
+  distorted by spin-offs or cash payments are corrected in `configs/data.yaml`, four from the
+  arithmetic of the event and two, which could not be verified, with the market return. The other
+  days had no split and almost all had unusually high volume, so they are kept. Match Group is
+  excluded, because Yahoo shows the history of its former parent under its ticker.
