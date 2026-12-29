@@ -148,8 +148,11 @@ def main(argv: list[str] | None = None) -> None:
     select = commands.add_parser("select", help="choose one configuration from the validation runs")
     holdout = commands.add_parser("holdout", help="the one run on 2020-2025, from the frozen tag")
     robust = commands.add_parser("robustness", help="try to break the selected configuration")
+    second = commands.add_parser("select-second", help="the choice of the second study")
+    seen = commands.add_parser("seen", help="the second study on 2020-2025, which is not a test")
+    forward = commands.add_parser("forward", help="the one run on 2026, from its tag")
     paper = commands.add_parser("report", help="draw the figures and typeset the report")
-    for command in (data, test, select, holdout, robust, paper):
+    for command in (data, test, select, holdout, robust, second, seen, forward, paper):
         command.add_argument("--config", type=Path, default=Path("configs/data.yaml"))
         command.add_argument("--data-dir", type=Path, default=Path("data"))
         command.add_argument("--experiments", type=Path, default=Path("experiments"))
@@ -164,12 +167,8 @@ def main(argv: list[str] | None = None) -> None:
             return
         if args.command == "backtest":
             report: object = study.backtest(load_strategy_config(args.strategy), args.period)
-        elif args.command == "select":
-            report = study.select()
-        elif args.command == "holdout":
-            report = study.holdout()
         else:
-            report = study.robustness()
+            report = getattr(study, args.command.replace("-second", "_second"))()
         log.info("%s", json.dumps(report, indent=1))
         return
     pipeline = Pipeline(config, args.data_dir)

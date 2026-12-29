@@ -1,5 +1,6 @@
 """The study end to end on random prices, including the locks around the holdout."""
 
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -45,11 +46,14 @@ def study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Study:
     )
 
     def dates_for(name: str, unlocked: bool = False) -> tuple[pd.Timestamp, pd.Timestamp]:
-        if name == "holdout" and not unlocked:
-            raise PermissionError
+        if name in ("holdout", "seen", "forward"):
+            if not unlocked:
+                raise PermissionError
+            name = "holdout"
         return pd.Timestamp(DATES[name][0]), pd.Timestamp(DATES[name][1])
 
     monkeypatch.setattr(module, "period_dates", dates_for)
+    monkeypatch.setattr(module, "SECOND_STUDY", CONFIGS / "second-study")
     monkeypatch.setattr(module, "STRATEGIES", CONFIGS / "strategies")
     monkeypatch.setattr(module, "PLACEBO_RUNS", 2)
     monkeypatch.setattr(module, "WORKERS", 1)
@@ -79,6 +83,50 @@ def test_study_runs_once_through(study: Study, monkeypatch: pytest.MonkeyPatch) 
 
     tests = study.robustness()
     assert tests["holdout"]["monthly_mean"] == pytest.approx(outcome["h1"]["mean"])
+
+
+def test_second_study_runs_once_through(study: Study, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(PermissionError, match="select first"):
+        study.seen()
+    for path in sorted((CONFIGS / "strategies").glob("*.yaml")):
+        study.backtest(load_strategy_config(path), "validation")
+    for path in sorted((CONFIGS / "second-study").glob("*.yaml")):
+        study.backtest(load_strategy_config(path), "validation")
+    chosen = study.select_second()["selected"]
+    assert chosen in {"m2_t20", "r1", "r2", "r3"}
+    assert set(study.seen()) == {"r1", "r2", "r3"}
+
+    monkeypatch.setattr(module, "_require_unchanged_since", lambda tag: "commit")
+    outcome = study.forward()
+    assert outcome["selected"] == chosen
+    assert outcome["f1"]["low"] <= outcome["f1"]["mean"] <= outcome["f1"]["high"]
+    with pytest.raises(PermissionError, match="already been run"):
+        study.forward()
+
+
+def test_forward_test_notices_changed_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args: str) -> None:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", *identity, *args], check=True, capture_output=True)
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "configs").mkdir()
+    code, data = tmp_path / "src" / "a.py", tmp_path / "configs" / "data-2026.yaml"
+    code.write_text("a = 1\n")
+    data.write_text("a: 1\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "first")
+    with pytest.raises(PermissionError, match="does not exist"):
+        module._require_unchanged_since("freeze")
+    git("tag", "freeze")
+    data.write_text("a: 2\n")  # a documented data correction is allowed
+    assert len(module._require_unchanged_since("freeze")) == 40
+    code.write_text("a = 2\n")
+    with pytest.raises(PermissionError, match="has changed"):
+        module._require_unchanged_since("freeze")
 
 
 def test_holdout_needs_the_freeze_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -19,6 +19,7 @@ from statarb.data.calendar import trading_sessions
 from statarb.data.store import RawStore
 from statarb.inference import (
     bootstrap_mean,
+    bootstrap_sharpe,
     deflated_sharpe,
     expected_best_sharpe,
     factor_regression,
@@ -28,6 +29,8 @@ from statarb.returns import load_returns, period_dates
 from statarb.trials import log_trial
 
 FREEZE_TAG = "holdout-freeze"
+FORWARD_TAG = "forward-freeze"
+FORWARD_DATA = "configs/data-2026.yaml"
 STRATEGIES = Path("configs/strategies")
 SECOND_STUDY = Path("configs/second-study")
 MAX_CONFIGURATIONS = 15
@@ -142,6 +145,40 @@ class Study:
         self._write("holdout.json", outcome)
         return outcome
 
+    def seen(self) -> dict[str, Any]:
+        """The second study's strategies on 2020-2025, the period that inspired them. Not a test."""
+        if not (self.experiments / "selection-2.json").exists():
+            raise PermissionError("select first, so that these results cannot influence the choice")
+        return {
+            path.stem: self.backtest(load_strategy_config(path), "seen", True)["monthly_mean"]
+            for path in sorted(SECOND_STUDY.glob("*.yaml"))
+        }
+
+    def forward(self) -> dict[str, Any]:
+        """Test the second selection on 2026. Works once, and only with the tagged code."""
+        if (self.experiments / "forward-2026.json").exists():
+            raise PermissionError("the 2026 test has already been run")
+        commit = _require_unchanged_since(FORWARD_TAG)
+        chosen = str(self._read("selection-2.json")["selected"])
+        folder = STRATEGIES if (STRATEGIES / f"{chosen}.yaml").exists() else SECOND_STUDY
+        metrics = self.backtest(load_strategy_config(folder / f"{chosen}.yaml"), "forward", True)
+        result = self.load(chosen, "forward")
+        daily = bootstrap_mean(result.returns(SCENARIOS["base"]))
+        double = float(result.returns(SCENARIOS["double"]).mean())
+        outcome = {
+            "commit": commit,
+            "selected": chosen,
+            "f1": {
+                **asdict(daily),
+                "mean_at_double_costs": double,
+                "supported": bool(daily.low > 0 and double > 0),
+            },
+            "sharpe": asdict(bootstrap_sharpe(result.returns(SCENARIOS["base"]))),
+            "metrics": metrics,
+        }
+        self._write("forward-2026.json", outcome)
+        return outcome
+
     def robustness(self) -> dict[str, Any]:
         """Tests designed to break the result. They are reported and change no verdict."""
         if not (self.experiments / "holdout.json").exists():
@@ -216,6 +253,23 @@ class Study:
     def _write(self, name: str, content: dict[str, Any]) -> None:
         text = json.dumps(content, indent=1) + "\n"
         (self.experiments / name).write_text(text, encoding="utf-8", newline="\n")
+
+
+def _require_unchanged_since(tag: str) -> str:
+    """The tagged commit, if code and settings still match it.
+
+    Only the hand-made data corrections for 2026 may differ, because they need the data first.
+    """
+    frozen = subprocess.run(
+        ["git", "rev-parse", f"{tag}^{{commit}}"], capture_output=True, text=True, check=False
+    )
+    if frozen.returncode:
+        raise PermissionError(f"the tag {tag} does not exist")
+    paths = ["src", "configs", f":!{FORWARD_DATA}"]
+    changed = subprocess.run(["git", "diff", "--quiet", tag, "--", *paths], check=False)
+    if changed.returncode:
+        raise PermissionError(f"the code has changed since {tag}")
+    return frozen.stdout.strip()
 
 
 def _require_frozen_code() -> str:

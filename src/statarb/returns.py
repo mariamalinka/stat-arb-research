@@ -13,6 +13,8 @@ from statarb.data.store import RawStore
 
 # The holdout is separate, so that no ordinary command can reach it.
 HOLDOUT = (date(2020, 1, 1), date(2025, 12, 31))
+FORWARD = (date(2026, 1, 1), date(2026, 12, 28))
+LOCKED = {"holdout": HOLDOUT, "seen": HOLDOUT, "forward": FORWARD}
 PERIODS = {
     "development": (date(2005, 1, 1), date(2012, 12, 31)),
     "validation": (date(2013, 1, 1), date(2019, 12, 31)),
@@ -20,10 +22,10 @@ PERIODS = {
 
 
 def period_dates(name: str, holdout_unlocked: bool = False) -> tuple[pd.Timestamp, pd.Timestamp]:
-    if name == "holdout":
+    if name in LOCKED:
         if not holdout_unlocked:
-            raise PermissionError("the holdout opens once, through `statarb holdout`")
-        start, end = HOLDOUT
+            raise PermissionError(f"the {name} period is only used by its own command")
+        start, end = LOCKED[name]
     else:
         start, end = PERIODS[name]
     return pd.Timestamp(start), pd.Timestamp(end)
