@@ -52,6 +52,20 @@ def bootstrap_mean(values: pd.Series) -> Interval:
     return Interval(float(values.mean()), float(low), float(high), block)
 
 
+def bootstrap_sharpe(returns: pd.Series) -> Interval:
+    """95% percentile interval of the annualised Sharpe ratio of daily returns."""
+
+    def ratio(x: np.ndarray) -> float:
+        return float(x.mean() / x.std(ddof=1) * np.sqrt(252))
+
+    values = returns.to_numpy()
+    block = max(1.0, float(optimal_block_length(values)["stationary"].iloc[0]))
+    bootstrap = StationaryBootstrap(block, values, seed=SEED)  # type: ignore[arg-type]
+    interval = bootstrap.conf_int(ratio, RESAMPLES, method="percentile", size=0.95)  # type: ignore[arg-type]
+    low, high = interval.ravel()
+    return Interval(ratio(values), float(low), float(high), block)
+
+
 def factor_regression(
     returns: pd.Series, factors: pd.DataFrame, lags: int = 21
 ) -> dict[str, float]:

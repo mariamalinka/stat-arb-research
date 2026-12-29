@@ -1,4 +1,4 @@
-"""Command line entry point: `statarb data`, `backtest`, `select`, `holdout` and `robustness`."""
+"""Command line entry point. Run `statarb --help` for the steps of the study."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from statarb.config import DataConfig, load_data_config, load_strategy_config
 from statarb.data import candidates, coverage, factors, prices, profiles, quality, universe
 from statarb.data.calendar import trading_sessions
 from statarb.data.store import RawStore
+from statarb.report import Report
 from statarb.returns import PERIODS
 from statarb.study import Study
 
@@ -147,7 +148,8 @@ def main(argv: list[str] | None = None) -> None:
     select = commands.add_parser("select", help="choose one configuration from the validation runs")
     holdout = commands.add_parser("holdout", help="the one run on 2020-2025, from the frozen tag")
     robust = commands.add_parser("robustness", help="try to break the selected configuration")
-    for command in (data, test, select, holdout, robust):
+    paper = commands.add_parser("report", help="draw the figures and typeset the report")
+    for command in (data, test, select, holdout, robust, paper):
         command.add_argument("--config", type=Path, default=Path("configs/data.yaml"))
         command.add_argument("--data-dir", type=Path, default=Path("data"))
         command.add_argument("--experiments", type=Path, default=Path("experiments"))
@@ -157,6 +159,9 @@ def main(argv: list[str] | None = None) -> None:
     config = load_data_config(args.config)
     if args.command != "data":
         study = Study(config, args.data_dir, args.experiments)
+        if args.command == "report":
+            Report(study, Path("report")).build()
+            return
         if args.command == "backtest":
             report: object = study.backtest(load_strategy_config(args.strategy), args.period)
         elif args.command == "select":

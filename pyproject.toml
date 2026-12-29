@@ -36,6 +36,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "NPY", "PD", "RUF", "SIM"]
+allowed-confusables = ["–", "−"]  # correct typography in figures
 
 [tool.mypy]
 strict = true
@@ -44,6 +45,10 @@ files = ["src"]
 [[tool.mypy.overrides]]
 module = ["yfinance.*", "exchange_calendars.*", "pyarrow.*", "statsmodels.*", "scipy.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["statarb.figures"]  # matplotlib's types reject dates as coordinates
+disable_error_code = ["arg-type", "call-overload", "no-untyped-call"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
