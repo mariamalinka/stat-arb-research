@@ -52,6 +52,7 @@ def study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Study:
     monkeypatch.setattr(module, "period_dates", dates_for)
     monkeypatch.setattr(module, "STRATEGIES", CONFIGS / "strategies")
     monkeypatch.setattr(module, "PLACEBO_RUNS", 2)
+    monkeypatch.setattr(module, "WORKERS", 1)
     (tmp_path / "experiments").mkdir()
     return Study(config, tmp_path, tmp_path / "experiments")
 

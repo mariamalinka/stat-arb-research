@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import subprocess
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,7 @@ FREEZE_TAG = "holdout-freeze"
 STRATEGIES = Path("configs/strategies")
 MAX_CONFIGURATIONS = 15
 PLACEBO_RUNS = 20
+WORKERS = 4
 TARGET_DEFLATED_SHARPE = 0.95
 
 
@@ -155,11 +158,13 @@ class Study:
         profit = result.trades["gross"].groupby(pd.Series(keys, result.trades.index)).sum()
         best = profit.sort_values(ascending=False).index[:5]
         without = self.run(settings, period, True, ignored_pairs=frozenset(best))
-        placebo = [
-            self.run(settings, period, True, placebo_seed=seed) for seed in range(PLACEBO_RUNS)
-        ]
-        net = np.array([monthly(p.returns(base)).mean() for p in placebo])
-        gross = np.array([monthly(p.returns(SCENARIOS["gross"])).mean() for p in placebo])
+        run = partial(self._placebo, settings, period)
+        if WORKERS > 1:
+            with ProcessPoolExecutor(WORKERS) as pool:
+                placebo = np.array(list(pool.map(run, range(PLACEBO_RUNS))))
+        else:
+            placebo = np.array([run(seed) for seed in range(PLACEBO_RUNS)])
+        net, gross = placebo.T
         years = months.groupby(pd.PeriodIndex(months.index).year)
         return {
             "monthly_mean": float(months.mean()),
@@ -174,6 +179,12 @@ class Study:
             "placebo_gross": float(gross.mean()),
             "years": {str(year): float(value) for year, value in years.mean().items()},
         }
+
+    def _placebo(self, settings: StrategyConfig, period: str, seed: int) -> tuple[float, float]:
+        """Mean monthly return, net and gross, of pairs drawn at random from the candidates."""
+        result = self.run(settings, period, True, placebo_seed=seed)
+        net, gross = (monthly(result.returns(SCENARIOS[c])).mean() for c in ("base", "gross"))
+        return float(net), float(gross)
 
     def load(self, name: str, period: str) -> Result:
         """Read a saved backtest."""
