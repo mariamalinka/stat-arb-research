@@ -8,9 +8,10 @@ import numpy as np
 import pandas as pd
 
 from statarb.cointegration import benjamini_hochberg, cointegration_table
+from statarb.models import MAX_HEDGE_RATIO
 
 FALSE_DISCOVERY_RATE = 0.10
-MAX_HEDGE_RATIO = 3.0
+MIN_PEERS = 3
 
 
 def same_industry_pairs(universe: pd.DataFrame) -> list[tuple[str, str]]:
@@ -20,6 +21,16 @@ def same_industry_pairs(universe: pd.DataFrame) -> list[tuple[str, str]]:
         for _, group in universe.groupby("industry")
         for pair in combinations(sorted(group["ticker"]), 2)
     ]
+
+
+def industry_baskets(universe: pd.DataFrame) -> dict[str, list[str]]:
+    """The other stocks of the industry, for every stock that has enough of them."""
+    return {
+        ticker: sorted(set(group["ticker"]) - {ticker})
+        for _, group in universe.groupby("industry")
+        if len(group) > MIN_PEERS
+        for ticker in sorted(group["ticker"])
+    }
 
 
 def normalised_index(returns: pd.DataFrame) -> pd.DataFrame:

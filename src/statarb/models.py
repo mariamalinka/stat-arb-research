@@ -13,6 +13,7 @@ import numpy as np
 from statarb.kalman import estimate_variances, kalman_filter
 
 ROLLING_WINDOW = 60
+MAX_HEDGE_RATIO = 3.0
 GROSS_EXPOSURE = 2.0  # dollars in both legs together, for $1 of committed capital
 
 
@@ -48,8 +49,10 @@ def fixed_ols(
     return PairSignal(zscore, *_weights(np.full(days, beta)), rebalance=False)
 
 
-def rolling_ols(a: np.ndarray, b: np.ndarray, days: int) -> PairSignal:
-    """M2: the regression is repeated every day on the latest 60 sessions."""
+def _rolling_regression(
+    a: np.ndarray, b: np.ndarray, days: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Today's residual, its standard deviation and the slope, from the latest 60 sessions."""
     windows_a = np.lib.stride_tricks.sliding_window_view(a, ROLLING_WINDOW)[-days:]
     windows_b = np.lib.stride_tricks.sliding_window_view(b, ROLLING_WINDOW)[-days:]
     mean_a, mean_b = windows_a.mean(axis=1), windows_b.mean(axis=1)
@@ -57,7 +60,40 @@ def rolling_ols(a: np.ndarray, b: np.ndarray, days: int) -> PairSignal:
     beta = (centred_a * centred_b).sum(axis=1) / (centred_b**2).sum(axis=1)
     residuals = centred_a - beta[:, None] * centred_b
     std = np.sqrt((residuals**2).sum(axis=1) / (ROLLING_WINDOW - 2))
-    return _drifting(residuals[:, -1] / std, beta)
+    return residuals[:, -1], std, beta
+
+
+def rolling_ols(a: np.ndarray, b: np.ndarray, days: int) -> PairSignal:
+    """M2: the regression is repeated every day on the latest 60 sessions."""
+    residual, std, beta = _rolling_regression(a, b, days)
+    return _drifting(residual / std, beta)
+
+
+def frozen(a: np.ndarray, b: np.ndarray, days: int, threshold: float) -> PairSignal:
+    """R1 to R3: M2's entry, but the regression of the entry day stays in force until the exit.
+
+    Between trades the z-score is M2's, or zero when the hedge ratio is outside its limits. The day
+    a trade closes also shows zero, so a new trade can start on the next day at the earliest.
+    """
+    residual, std, beta = _rolling_regression(a, b, days)
+    usable = (beta >= 1 / MAX_HEDGE_RATIO) & (beta <= MAX_HEDGE_RATIO)
+    rolling = np.where(usable, residual / std, 0.0)
+    now_a, now_b = a[-days:], b[-days:]
+    zscore, hedge = np.zeros(days), beta.copy()
+    entry: int | None = None
+    for t in range(days):
+        if entry is None:
+            zscore[t] = rolling[t]
+            entry = t if abs(rolling[t]) > threshold else None
+            continue
+        moved = now_a[t] - now_a[entry] - beta[entry] * (now_b[t] - now_b[entry])
+        gap = (residual[entry] + moved) / std[entry]
+        hedge[t] = beta[entry]
+        if gap * residual[entry] > 0:
+            zscore[t] = gap
+        else:
+            entry = None
+    return PairSignal(zscore, *_weights(hedge), rebalance=False)
 
 
 def kalman(a: np.ndarray, b: np.ndarray, days: int) -> PairSignal:

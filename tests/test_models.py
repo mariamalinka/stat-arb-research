@@ -8,7 +8,7 @@ import pytest
 from statsmodels.tsa.statespace.mlemodel import MLEModel
 from statsmodels.tsa.stattools import coint
 
-from statarb.backtest import SCENARIOS, run_backtest
+from statarb.backtest import SCENARIOS, _baskets, run_backtest
 from statarb.cointegration import (
     benjamini_hochberg,
     cointegration_table,
@@ -25,7 +25,7 @@ from statarb.kalman import (
     negative_log_likelihood,
 )
 from statarb.metrics import sharpe
-from statarb.models import ROLLING_WINDOW, fixed_ols, kalman, rolling_ols
+from statarb.models import MAX_HEDGE_RATIO, ROLLING_WINDOW, fixed_ols, frozen, kalman, rolling_ols
 
 
 def ornstein_uhlenbeck(
@@ -154,7 +154,7 @@ def test_large_state_noise_absorbs_the_divergence() -> None:
     assert persistence(loose) < 0.3
 
 
-@pytest.mark.parametrize("model", ["ols", "rolling_ols", "kalman"])
+@pytest.mark.parametrize("model", ["ols", "rolling_ols", "kalman", "frozen"])
 def test_signals_do_not_look_ahead(model: str) -> None:
     rng = np.random.default_rng(9)
     a, b = walks(rng, (380, 2)).T
@@ -165,6 +165,8 @@ def test_signals_do_not_look_ahead(model: str) -> None:
     def run(y: np.ndarray, x: np.ndarray) -> np.ndarray:
         if model == "ols":
             signal = fixed_ols(y, x, 126, 0.0, 1.0, 0.1)
+        elif model == "frozen":
+            signal = frozen(y, x, 126, 1.0)
         else:
             signal = (rolling_ols if model == "rolling_ols" else kalman)(y, x, 126)
         return np.column_stack([signal.zscore, signal.weight_a, signal.weight_b])
@@ -185,7 +187,7 @@ def test_rolling_window_matches_a_plain_regression() -> None:
     np.testing.assert_allclose(signal.weight_a + signal.weight_b, 2.0)
 
 
-@pytest.mark.parametrize("model", ["ols", "rolling_ols"])
+@pytest.mark.parametrize("model", ["ols", "rolling_ols", "frozen", "basket"])
 def test_backtest_finds_simulated_cointegration(model: str) -> None:
     sessions = trading_sessions(date(2004, 1, 1), date(2005, 12, 31))
     rng = np.random.default_rng(11)
@@ -198,7 +200,56 @@ def test_backtest_finds_simulated_cointegration(model: str) -> None:
         [(d, t, "X") for d in dates for t in names],
         columns=["formation_date", "ticker", "industry"],
     )
-    config = StrategyConfig("test", model, 2.0, 5, 12, 6, 1)
+    pairs = None if model == "basket" else 5
+    config = StrategyConfig("test", model, 2.0, pairs, 12, 6, 1)
     result = run_backtest(returns, universe, config, pd.Timestamp("2005-01-01"), sessions[-1])
     assert sharpe(result.returns(SCENARIOS["base"])) > 2
-    assert (result.pairs["survivors"] > 0).all()
+    if model != "basket":
+        assert (result.pairs["survivors"] > 0).all()
+
+
+def test_frozen_hedge_follows_one_regression_per_trade() -> None:
+    rng = np.random.default_rng(12)
+    a, b = walks(rng, (400, 2)).T
+    threshold = 1.5
+    held = frozen(a, b, 200, threshold)
+    rolling = rolling_ols(a, b, 200)
+    now_a, now_b = a[-200:], b[-200:]
+    trades = 0
+    entry: int | None = None
+    for t in range(200):
+        if entry is None:
+            assert held.zscore[t] in (0.0, rolling.zscore[t])
+            if abs(held.zscore[t]) > threshold:
+                entry, trades = t, trades + 1
+                ratio = held.weight_b[t] / held.weight_a[t]
+                assert 1 / MAX_HEDGE_RATIO <= ratio <= MAX_HEDGE_RATIO
+                window_a, window_b = a[200 + t - 59 : 200 + t + 1], b[200 + t - 59 : 200 + t + 1]
+                fit = regress(window_a[:, None], window_b[:, None])
+                std = fit.residuals[:, 0].std(ddof=0) * np.sqrt(60 / 58)
+            continue
+        gap = (now_a[t] - fit.alpha[0] - fit.beta[0] * now_b[t]) / std
+        if gap * held.zscore[entry] > 0:
+            assert held.zscore[t] == pytest.approx(gap)
+            assert held.weight_a[t] == held.weight_a[entry]
+        else:
+            assert held.zscore[t] == 0
+            entry = None
+    assert trades >= 2
+
+
+def test_basket_is_the_average_of_the_other_stocks() -> None:
+    sessions = trading_sessions(date(2004, 1, 1), date(2005, 6, 30))
+    rng = np.random.default_rng(13)
+    names = ["A", "B", "C", "D", "E", "F"]
+    returns = pd.DataFrame(rng.normal(0, 0.01, (len(sessions), 6)), sessions, names)
+    formed = next(d for d in month_starts(sessions) if d.year == 2005)
+    members = pd.DataFrame(
+        {"formation_date": formed, "ticker": names, "industry": ["X"] * 4 + ["Y"] * 2}
+    )
+    pairs, history, drift = _baskets(formed, members, returns)
+    assert list(pairs["a"]) == ["A", "B", "C", "D"]  # two stocks are too few for a basket
+    others = returns[["B", "C", "D"]]
+    pd.testing.assert_series_equal(history["peers of A"], others.mean(axis=1), check_names=False)
+    day = others.iloc[7]
+    assert drift["peers of A"][7] == pytest.approx((day - day.mean()).abs().sum() / 3)

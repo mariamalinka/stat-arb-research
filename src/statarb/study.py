@@ -29,6 +29,7 @@ from statarb.trials import log_trial
 
 FREEZE_TAG = "holdout-freeze"
 STRATEGIES = Path("configs/strategies")
+SECOND_STUDY = Path("configs/second-study")
 MAX_CONFIGURATIONS = 15
 PLACEBO_RUNS = 20
 WORKERS = 4
@@ -79,11 +80,23 @@ class Study:
 
     def select(self) -> dict[str, Any]:
         """Pick the configuration with the best net Sharpe ratio on the validation period."""
+        names = self._first_study()
+        return self._select(names, names, "selection.json")
+
+    def select_second(self) -> dict[str, Any]:
+        """The same rule for the second study. The deflation counts the trials of both studies."""
+        names = ["m2_t20", *sorted(p.stem for p in SECOND_STUDY.glob("*.yaml"))]
+        return self._select(names, sorted({*self._first_study(), *names}), "selection-2.json")
+
+    def _first_study(self) -> list[str]:
         names = sorted(p.stem for p in STRATEGIES.glob("*.yaml"))
         if len(names) != MAX_CONFIGURATIONS:
             raise ValueError(f"expected {MAX_CONFIGURATIONS} configurations, found {len(names)}")
-        returns = {n: self.load(n, "validation").returns(SCENARIOS["base"]) for n in names}
-        ratios = {name: sharpe(r) for name, r in returns.items()}
+        return names
+
+    def _select(self, eligible: list[str], trials: list[str], output: str) -> dict[str, Any]:
+        returns = {n: self.load(n, "validation").returns(SCENARIOS["base"]) for n in trials}
+        ratios = {name: sharpe(returns[name]) for name in eligible}
         best = max(ratios, key=lambda name: ratios[name])
         daily = np.array([r.mean() / r.std(ddof=1) for r in returns.values()])
         deflated = deflated_sharpe(returns[best], daily)
@@ -94,7 +107,7 @@ class Study:
             "expected_best_by_luck": expected_best_sharpe(daily) * np.sqrt(252),
             "strong": deflated >= TARGET_DEFLATED_SHARPE,
         }
-        self._write("selection.json", outcome)
+        self._write(output, outcome)
         return outcome
 
     def holdout(self) -> dict[str, Any]:

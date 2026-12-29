@@ -23,8 +23,13 @@ import numpy as np
 import pandas as pd
 
 from statarb.config import StrategyConfig
-from statarb.models import PairSignal, distance, fixed_ols, kalman, rolling_ols
-from statarb.selection import cointegrated_pairs, distance_pairs, same_industry_pairs
+from statarb.models import PairSignal, distance, fixed_ols, frozen, kalman, rolling_ols
+from statarb.selection import (
+    cointegrated_pairs,
+    distance_pairs,
+    industry_baskets,
+    same_industry_pairs,
+)
 
 SESSIONS_PER_YEAR = 252
 DELISTING_RETURN = -0.30  # assumed loss on a long leg whose prices stop
@@ -143,6 +148,8 @@ def _choose_pairs(
 ) -> tuple[pd.DataFrame, int]:
     """The pairs to trade, and how many of the candidates pass the multiple-testing control."""
     n = config.pairs
+    if n is None:
+        return pd.DataFrame(candidates, columns=["a", "b"]), 0
     if placebo is not None:
         picked = sorted(placebo.choice(len(candidates), min(n, len(candidates)), replace=False))
         candidates = [candidates[i] for i in picked]
@@ -152,8 +159,9 @@ def _choose_pairs(
 
 
 def _signals(
-    model: str, a: np.ndarray, b: np.ndarray, days: int, pair: dict[Hashable, Any]
+    config: StrategyConfig, a: np.ndarray, b: np.ndarray, days: int, pair: dict[Hashable, Any]
 ) -> PairSignal:
+    model = config.model
     if model == "distance":
         return distance(a, b, days, pair["mean"], pair["std"])
     log_a, log_b = (np.log1p(np.nan_to_num(r)).cumsum() for r in (a, b))
@@ -161,6 +169,8 @@ def _signals(
         return fixed_ols(log_a, log_b, days, pair["alpha"], pair["beta"], pair["std"])
     if model == "rolling_ols":
         return rolling_ols(log_a, log_b, days)
+    if model in ("frozen", "basket"):
+        return frozen(log_a, log_b, days, config.entry_threshold)
     return kalman(log_a, log_b, days)
 
 
@@ -199,16 +209,21 @@ def run_backtest(
         in_trading = (sessions >= date) & (sessions < window_end)
         closes = bool((sessions >= window_end).any())
 
-        candidates = same_industry_pairs(universe[universe["formation_date"] == date])
+        members = universe[universe["formation_date"] == date]
+        candidates = same_industry_pairs(members)
         names = sorted({t for pair in candidates for t in pair})
         formation = returns.loc[in_formation, names]
         pairs, survivors = _choose_pairs(formation, candidates, config, placebo)
         pairs["tested"], pairs["survivors"] = len(candidates), survivors
         pairs.insert(0, "formation_date", date)
-        chosen.append(pairs)
 
         days = sessions[in_trading]
         history = returns.loc[in_formation | in_trading]
+        drift: dict[str, np.ndarray] = {}
+        if config.model == "basket":
+            pairs, history, drift = _baskets(date, members, history)
+            drift = {name: turnover[-len(days) :] for name, turnover in drift.items()}
+        chosen.append(pairs)
         total = np.zeros((len(days), 4))
         offset = int(np.flatnonzero(in_trading)[0])
         for pair in pairs.to_dict("records"):
@@ -216,7 +231,7 @@ def run_backtest(
             if frozenset((name_a, name_b)) in ignored_pairs:
                 continue
             a, b = history[name_a].to_numpy(), history[name_b].to_numpy()
-            signals = _signals(config.model, a, b, len(days), pair)
+            signals = _signals(config, a, b, len(days), pair)
             wanted = signal(signals.zscore, config.entry_threshold)
             result = simulate_pair(
                 a[-len(days) :],
@@ -224,20 +239,47 @@ def run_backtest(
                 wanted,
                 config.delay,
                 closes,
-                (last_price[name_a] - offset, last_price[name_b] - offset),
+                (last_price[name_a] - offset, last_price.get(name_b, len(sessions)) - offset),
                 (signals.weight_a, signals.weight_b),
                 signals.rebalance,
             )
+            if name_b in drift:
+                result["traded"] += drift[name_b] * result["value_b"].abs().shift(fill_value=0.0)
             is_open = result["value_a"].to_numpy() != 0
             total += np.column_stack([result[["gross", "traded", "short"]].to_numpy(), is_open])
             trades.extend(_trades(result, days, date, name_a, name_b, wanted, config.delay))
-        frame = pd.DataFrame(total / config.pairs, columns=["gross", "traded", "short", "open"])
+        frame = pd.DataFrame(
+            total / (config.pairs or max(len(pairs), 1)),
+            columns=["gross", "traded", "short", "open"],
+        )
         frame.index = pd.MultiIndex.from_product([[date], days], names=["formation_date", "date"])
         daily.append(frame)
 
     table = pd.concat(daily)
     table = table[table.index.get_level_values("date") >= start]
     return Result(table, pd.DataFrame(trades), pd.concat(chosen, ignore_index=True))
+
+
+def _baskets(
+    date: pd.Timestamp, members: pd.DataFrame, history: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, np.ndarray]]:
+    """Every stock paired with the equally weighted rest of its industry.
+
+    Also returns the share of a basket that is traded each day to restore equal weights.
+    """
+    baskets = industry_baskets(members)
+    returns, drift = {}, {}
+    for ticker, peers in baskets.items():
+        table = history[peers]
+        mean = table.mean(axis=1)
+        name = f"peers of {ticker}"
+        returns[name] = mean
+        drift[name] = table.sub(mean, axis=0).abs().mean(axis=1).fillna(0.0).to_numpy()
+    pairs = pd.DataFrame({"a": list(baskets), "b": [f"peers of {t}" for t in baskets]})
+    pairs.insert(0, "formation_date", date)
+    pairs["tested"], pairs["survivors"] = len(pairs), 0
+    stocks = history[list(baskets)]
+    return pairs, pd.concat([stocks, pd.DataFrame(returns)], axis=1), drift
 
 
 def _trades(
