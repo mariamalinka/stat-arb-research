@@ -14,7 +14,7 @@ def sessions() -> pd.DatetimeIndex:
 
 @pytest.fixture
 def quality_config() -> QualityConfig:
-    return QualityConfig(max_abs_move=0.40, stale_run=5)
+    return QualityConfig(max_abs_move=0.40, stale_run=5, max_split_day_dividend=0.05)
 
 
 @pytest.fixture

@@ -5,17 +5,27 @@ start: 2004-01-01
 end: 2025-12-31 # inclusive
 
 download:
-  batch_size: 50
+  batch_size: 100
   pause_seconds: 2.0
-  max_attempts: 3
+  max_attempts: 2
 
 quality:
   max_abs_move: 0.40 # larger daily moves go to the manual review list
   stale_run: 5 # sessions in a row with the same close and no volume
+  max_split_day_dividend: 0.05 # a larger dividend on a split date may be a spin-off counted twice
 
 universe:
   size: 300
   lookback_months: 12
   min_price: 5.0 # nominal price, as traded on the day
-  shortlist_size: 500 # names per date whose industry is looked up
+  shortlist_size: 500 # names per date whose company profile is looked up
   first_formation: 2005-01-01
+
+# Errors in the source found by hand. Every entry needs a reason.
+manual:
+  exclude:
+    BRK-A: Yahoo's volume is about 100 times too high in many years; BRK-B stands for the company
+  profiles:
+    FISV: # Yahoo returned an empty profile in December 2026
+      industry: Information Technology Services
+      country: United States

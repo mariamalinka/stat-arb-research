@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from statarb.config import QualityConfig
-from statarb.data.quality import check_prices, excluded_tickers
+from statarb.data.quality import check_prices, excluded_tickers, items_to_review
 from statarb.data.synthetic import random_walk_prices
 
 
@@ -16,6 +16,16 @@ def test_clean_prices_pass(
     clean: pd.DataFrame, sessions: pd.DatetimeIndex, quality_config: QualityConfig
 ) -> None:
     assert check_prices("A", clean, sessions, quality_config).empty
+
+
+def test_spin_off_counted_twice_is_reported(
+    clean: pd.DataFrame, sessions: pd.DatetimeIndex, quality_config: QualityConfig
+) -> None:
+    spin_off = clean.copy()
+    spin_off.loc[sessions[100], ["split", "dividend"]] = [1.319, 20.0]
+    spin_off.loc[sessions[200], ["split", "dividend"]] = [2.0, 0.05]  # an ordinary split
+    issues = check_prices("A", spin_off, sessions, quality_config)
+    assert issues[["date", "check"]].to_numpy().tolist() == [[sessions[100], "split_and_dividend"]]
 
 
 def test_each_defect_is_reported_once(
@@ -51,3 +61,12 @@ def test_only_errors_exclude_a_ticker(
     broken.iloc[5, broken.columns.get_loc("close")] = np.nan
     bad = check_prices("BAD", broken, sessions, quality_config)
     assert excluded_tickers(pd.concat([gap, bad])) == {"BAD"}
+
+
+def test_only_moves_inside_a_used_window_need_review() -> None:
+    dates = ["2004-05-03", "2006-01-03", "2008-01-03"]
+    issues = pd.DataFrame(
+        {"ticker": "A", "date": dates, "check": "large_move", "detail": ["old", "used", "late"]}
+    )
+    universe = pd.DataFrame({"ticker": ["A"], "formation_date": [pd.Timestamp("2006-06-01")]})
+    assert items_to_review(issues, universe)["detail"].tolist() == ["used"]

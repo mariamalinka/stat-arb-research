@@ -13,6 +13,7 @@ import pandas as pd
 from statarb.config import UniverseConfig
 from statarb.data.calendar import month_starts
 from statarb.data.prices import dollar_volume, nominal_close
+from statarb.data.profiles import Profile
 
 
 @dataclass(frozen=True)
@@ -64,23 +65,18 @@ def rank_by_liquidity(panel: Panel, date: pd.Timestamp, config: UniverseConfig) 
 
 
 def shortlist(panel: Panel, dates: pd.DatetimeIndex, config: UniverseConfig) -> list[str]:
-    """Every ticker that could enter the universe, so its industry must be known."""
+    """Every ticker that could enter the universe, so its profile must be known."""
     names: set[str] = set()
     for date in dates:
         names |= set(rank_by_liquidity(panel, date, config)["ticker"].head(config.shortlist_size))
     return sorted(names)
 
 
-def is_excluded_industry(industry: str) -> bool:
-    """REITs and shell companies, which are not operating companies."""
-    return not industry or industry.startswith("REIT") or industry == "Shell Companies"
-
-
 def build_universe(
     panel: Panel,
     dates: pd.DatetimeIndex,
     company: Mapping[str, str],
-    industry: Mapping[str, str],
+    profiles: Mapping[str, Profile],
     config: UniverseConfig,
 ) -> pd.DataFrame:
     """The selected stocks for every formation date, in long format.
@@ -92,8 +88,8 @@ def build_universe(
     for date in dates:
         ranked = rank_by_liquidity(panel, date, config).head(config.shortlist_size)
         ranked["company"] = ranked["ticker"].map(company)
-        ranked["industry"] = ranked["ticker"].map(industry).fillna("")
-        kept = ranked[~ranked["industry"].map(is_excluded_industry)]
+        ranked["industry"] = ranked["ticker"].map(lambda t: profiles[t].industry)
+        kept = ranked[ranked["ticker"].map(lambda t: profiles[t].is_us_operating_company)]
         kept = kept.drop_duplicates("company").head(config.size).reset_index(drop=True)
         if len(kept) < config.size:
             raise ValueError(

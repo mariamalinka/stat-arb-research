@@ -40,17 +40,18 @@ part of the period, so it is not perfectly unseen.
 ## Data
 
 - **Prices:** daily data from Yahoo Finance through yfinance, January 2004 to December 2025.
-- **Candidates:** common stocks now listed on NYSE, NASDAQ or NYSE American, plus every former S&P
-  500 member for which Yahoo still has prices. ETFs, funds, partnerships, depositary receipts,
+- **Candidates:** common stocks now listed on NYSE, NASDAQ or NYSE American. ETFs, funds, partnerships, depositary receipts,
   foreign ordinary shares and blank-cheque companies are removed by security name.
 - **Universe:** at the first session of each month, the 300 stocks with the highest median daily
   dollar volume over the previous 12 months. A stock needs a price on every session of that window
-  and a nominal closing price above $5 on its last day. REITs are left out. For companies with
+  and a nominal closing price above $5 on its last day. REITs and companies whose country is not
+  the United States in Yahoo's profile are left out. For companies with
   several share classes, only the most liquid class is used.
 - **Pairs:** only within the same Yahoo industry.
 - **Quality:** a duplicate date, a date that is not an NYSE session, or an invalid close or volume
-  removes the ticker. Daily moves above 40% are reviewed by hand and listed. No price is ever
-  forward-filled.
+  removes the ticker. Daily moves above 40%, and spin-offs that Yahoo may have counted twice, are
+  listed and reviewed by hand. Source errors found that way are corrected in `configs/data.yaml`
+  with a reason. No price is ever forward-filled.
 - **Disappearing stocks:** if prices stop while a position is open, a long leg is closed at 30%
   below the last price and a short leg at the last price.
 
@@ -58,7 +59,7 @@ part of the period, so it is not perfectly unseen.
 
 - **Survivorship.** Many delisted companies are missing, so results are an optimistic estimate.
   `statarb data coverage` counts how many former S&P 500 members lack prices.
-- **Industry labels** are today's labels, not those of the time.
+- **Industry and country labels** are today's labels, not those of the time.
 - **Adjusted prices** reflect Yahoo's current view of past dividends and splits.
 
 ## Strategy
@@ -113,4 +114,12 @@ calm years, and August 2007. These are reported whatever they show, and they do 
 
 ## Amendments
 
-None.
+- **29 December 2026, before any backtest.** Foreign companies are now also excluded by Yahoo's
+  country field. The first look at the stock list showed that Canadian and other foreign companies
+  with "common shares" passed the name filter.
+- **29 December 2026, before any backtest.** Former S&P 500 members that are no longer listed are
+  not candidates any more. For those tickers Yahoo returned only prices of other securities that
+  took over the ticker, so the universe contains surviving companies only.
+- **29 December 2026, before any backtest.** Two source errors are corrected by hand in
+  `configs/data.yaml`: Berkshire's class A volume and Fiserv's missing profile. The review list now
+  also covers spin-offs entered as both a split and a dividend.

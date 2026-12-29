@@ -25,14 +25,17 @@ _NOT_COMMON = re.compile(
         | ordinary\ shares? | registry\ shares | beneficial\ interest
         | limited\ partner\w* | partnership
         | acquisition\ (?:corp|corporation|company|co|inc|ltd|limited)\.?
-        | when[- ]issued | contingent\ value | subordinated | perpetual | convertible
+        | contingent\ value | subordinated | perpetual | convertible
     )\b""",
     re.IGNORECASE | re.VERBOSE,
 )
+# Names marked "when-issued" are kept: the directory leaves that label on real listings, such as
+# Constellation Energy, long after regular trading has started.
 _SHARE_CLASS = re.compile(
     r"""\s*(-\s+.*$ | \(.*$
         | \b(class|series)\s+[a-z]\b.*$
-        | \b(common|capital|voting|non-voting|subordinate)\s+(stock|shares?|voting)\b.*$)""",
+        | \b(new\s+)?
+          (common|capital|voting|non-voting|subordinate)\s+(stock|shares?|voting)\b.*$)""",
     re.IGNORECASE | re.VERBOSE,
 )
 

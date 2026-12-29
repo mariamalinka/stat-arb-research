@@ -21,6 +21,7 @@ class DownloadConfig:
 class QualityConfig:
     max_abs_move: float
     stale_run: int
+    max_split_day_dividend: float
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,14 @@ class UniverseConfig:
 
 
 @dataclass(frozen=True)
+class ManualConfig:
+    """Corrections of source errors, each explained in the configuration file."""
+
+    exclude: dict[str, str]
+    profiles: dict[str, dict[str, str]]
+
+
+@dataclass(frozen=True)
 class DataConfig:
     snapshot: str
     start: date
@@ -44,6 +53,7 @@ class DataConfig:
     download: DownloadConfig
     quality: QualityConfig
     universe: UniverseConfig
+    manual: ManualConfig
 
     def __post_init__(self) -> None:
         if self.start >= self.end:
@@ -59,5 +69,6 @@ def load_data_config(path: Path) -> DataConfig:
             "download": DownloadConfig(**raw["download"]),
             "quality": QualityConfig(**raw["quality"]),
             "universe": UniverseConfig(**raw["universe"]),
+            "manual": ManualConfig(**raw["manual"]),
         }
     )

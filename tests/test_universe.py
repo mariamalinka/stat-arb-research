@@ -7,12 +7,19 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from statarb.config import UniverseConfig
+from statarb.data.profiles import Profile
 from statarb.data.synthetic import apply_split, random_walk_prices
-from statarb.data.universe import Panel, build_universe, formation_dates, rank_by_liquidity
+from statarb.data.universe import (
+    Panel,
+    build_universe,
+    formation_dates,
+    rank_by_liquidity,
+)
 
 NAMES = [f"S{i:02d}" for i in range(12)]
 COMPANY = {n: n for n in NAMES}
-INDUSTRY = dict.fromkeys(NAMES, "Software")
+SOFTWARE = Profile("Software", "United States")
+PROFILES = dict.fromkeys(NAMES, SOFTWARE)
 
 Frames = dict[str, pd.DataFrame]
 
@@ -27,10 +34,10 @@ def select(
     sessions: pd.DatetimeIndex,
     config: UniverseConfig,
     company: dict[str, str] = COMPANY,
-    industry: dict[str, str] = INDUSTRY,
+    profiles: dict[str, Profile] = PROFILES,
 ) -> pd.DataFrame:
     dates = formation_dates(sessions, config)
-    return build_universe(Panel.build(frames, sessions), dates, company, industry, config)
+    return build_universe(Panel.build(frames, sessions), dates, company, profiles, config)
 
 
 def test_size_and_order(
@@ -48,12 +55,14 @@ def test_size_and_order(
 
 
 @settings(max_examples=20, deadline=None)
-@given(cut=st.integers(min_value=255, max_value=500), seed=st.integers(0, 2**32 - 1))
+@given(month=st.integers(0, 11), seed=st.integers(0, 2**32 - 1))
 def test_no_leakage_from_future_prices(
-    frames: Frames, sessions: pd.DatetimeIndex, cut: int, seed: int
+    frames: Frames, sessions: pd.DatetimeIndex, month: int, seed: int
 ) -> None:
-    """Scrambling every price from day `cut` onwards must not change earlier decisions."""
+    """Scrambling all prices from a formation date onwards must not change its universe."""
     config = UniverseConfig(5, 12, 5.0, 12, pd.Timestamp("2005-01-01").date())
+    dates = formation_dates(sessions, config)[: month + 1]
+    cut = int(sessions.get_loc(dates[-1]))
     rng = np.random.default_rng(seed)
     changed = {}
     for ticker, frame in frames.items():
@@ -62,8 +71,10 @@ def test_no_leakage_from_future_prices(
         noise = rng.lognormal(0, 2, (len(sessions) - cut, 3))
         copy.loc[sessions[cut:], columns] *= noise
         changed[ticker] = copy
-    before = select(frames, sessions, config).query("formation_date <= @sessions[@cut]")
-    after = select(changed, sessions, config).query("formation_date <= @sessions[@cut]")
+    before, after = (
+        build_universe(Panel.build(f, sessions), dates, COMPANY, PROFILES, config)
+        for f in (frames, changed)
+    )
     assert not before.empty
     pd.testing.assert_frame_equal(before, after)
 
@@ -90,19 +101,24 @@ def test_incomplete_and_cheap_stocks_are_not_eligible(
     assert ranked == set(NAMES) - {"S00", "S01"}
 
 
-def test_one_share_class_and_no_reits(
+def test_one_share_class_and_us_operating_companies_only(
     frames: Frames, sessions: pd.DatetimeIndex, universe_config: UniverseConfig
 ) -> None:
-    order = select(frames, sessions, universe_config)["ticker"].tolist()[:3]
+    order = select(frames, sessions, universe_config)["ticker"].tolist()[:4]
     company = {**COMPANY, order[1]: order[0]}
-    industry = {**INDUSTRY, order[2]: "REIT - Office"}
-    table = select(frames, sessions, universe_config, company, industry)
-    assert order[2] not in set(table["ticker"])
+    profiles = {
+        **PROFILES,
+        order[2]: Profile("REIT - Office", "United States"),
+        order[3]: Profile("Software", "Canada"),
+    }
+    table = select(frames, sessions, universe_config, company, profiles)
+    assert not set(order[2:]) & set(table["ticker"])
     assert not table.duplicated(["formation_date", "company"]).any()
 
 
 def test_too_few_stocks_is_an_error(
     frames: Frames, sessions: pd.DatetimeIndex, universe_config: UniverseConfig
 ) -> None:
+    profiles = {n: SOFTWARE if n in NAMES[:3] else Profile("", "") for n in NAMES}
     with pytest.raises(ValueError, match="raise shortlist_size"):
-        select(frames, sessions, universe_config, industry=dict.fromkeys(NAMES[:3], "Software"))
+        select(frames, sessions, universe_config, profiles=profiles)

@@ -126,7 +126,7 @@ def dollar_volume(frame: pd.DataFrame) -> pd.Series:
 
 def total_return(frame: pd.DataFrame) -> pd.Series:
     """Daily simple returns including dividends."""
-    ratio = frame["adj_close"].to_numpy()
-    returns = np.full(len(ratio), np.nan)
-    returns[1:] = ratio[1:] / ratio[:-1] - 1
+    price = frame["adj_close"].where(frame["adj_close"] > 0).to_numpy()
+    returns = np.full(len(price), np.nan)
+    returns[1:] = price[1:] / price[:-1] - 1
     return pd.Series(returns, index=frame.index, name="total_return")

@@ -7,17 +7,20 @@ import pandas as pd
 import pytest
 
 from statarb import cli
-from statarb.data import candidates, coverage, prices
+from statarb.data import candidates, coverage, prices, profiles
 from statarb.data.calendar import trading_sessions
+from statarb.data.profiles import Profile
 from statarb.data.synthetic import random_walk_prices
 
 NAMES = [f"T{a}{b}" for a in "ABCDE" for b in "ABCDEF"]
+US_SOFTWARE = Profile("Software", "United States")
 CONFIG = """\
 snapshot: test
 start: 2004-01-01
 end: 2005-12-31
 download: {batch_size: 7, pause_seconds: 0.0, max_attempts: 1}
-quality: {max_abs_move: 0.40, stale_run: 5}
+quality: {max_abs_move: 0.40, stale_run: 5, max_split_day_dividend: 0.05}
+manual: {exclude: {TAA: test}, profiles: {}}
 universe:
   {size: 10, lookback_months: 12, min_price: 5.0, shortlist_size: 20, first_formation: 2005-01-01}
 """
@@ -46,7 +49,7 @@ def test_all_steps_run_and_repeat_identically(
 
     monkeypatch.setattr(cli.Pipeline, "_fetch", lambda self, url, name: pages[url])
     monkeypatch.setattr(
-        cli.Pipeline, "_industries", lambda self, tickers: dict.fromkeys(tickers, "Software")
+        profiles, "load_profiles", lambda tickers, path: dict.fromkeys(tickers, US_SOFTWARE)
     )
     fake = partial(
         prices.download,
@@ -63,4 +66,5 @@ def test_all_steps_run_and_repeat_identically(
         status = pd.read_csv(out / "coverage.csv")["status"]
         assert status.tolist() == ["missing"]
     assert len(results[0]) == 12 * 10
+    assert "TAA" not in set(results[0]["ticker"])
     pd.testing.assert_frame_equal(results[0], results[1])

@@ -49,6 +49,7 @@ def test_only_common_stocks_are_candidates() -> None:
         ("Under Armour, Inc. Class A Common Stock", "under armour inc"),
         ("Lennar Corporation Class B", "lennar corporation"),
         ("Nike, Inc. Common Stock", "nike inc"),
+        ("Berkshire Hathaway Inc. New Common Stock", "berkshire hathaway inc"),
     ],
 )
 def test_company_key(name: str, key: str) -> None:
@@ -65,6 +66,8 @@ SP500 = """
 <td>Bankruptcy</td></tr>
 <tr><td>December 31, 2008</td><td>X1</td><td>New</td><td>WB</td><td>Wachovia</td>
 <td>Acquired</td></tr>
+<tr><td>April 1, 2010</td><td>X4</td><td>New</td><td>GENZ</td><td>Genzyme</td>
+<td>Acquired</td></tr>
 <tr><td>June 1, 2010</td><td>X2</td><td>New</td><td>OLD</td><td>Old Co</td><td>Size</td></tr>
 <tr><td>June 2, 2010</td><td>X3</td><td>New</td><td></td><td></td><td>Added only</td></tr>
 </table>
@@ -73,15 +76,16 @@ SP500 = """
 
 def test_coverage_counts_reused_tickers_as_not_covered() -> None:
     removals = parse_sp500_removals(SP500)
-    assert removals["ticker"].tolist() == ["LEH", "WB", "OLD"]
+    assert removals["ticker"].tolist() == ["LEH", "WB", "GENZ", "OLD"]
     entries = {
         "WB": Entry("f", "h", "t", 1, "2014-04-17", "2025-12-31"),  # Weibo, not Wachovia
+        "GENZ": Entry("f", "h", "t", 1, "2008-01-24", "2025-12-31"),  # now a fund
         "OLD": Entry("f", "h", "t", 1, "2004-01-02", "2025-12-31"),
     }
     start, end = pd.Timestamp("2004-01-01"), pd.Timestamp("2025-12-31")
     classified = classify_removals(removals, entries, start, end)
-    assert classified["status"].tolist() == ["missing", "reused", "covered"]
-    assert summarise(classified).loc["total", "not_covered"] == pytest.approx(2 / 3)
+    assert classified["status"].tolist() == ["missing", "reused", "reused", "covered"]
+    assert summarise(classified).loc["total", "not_covered"] == pytest.approx(3 / 4)
 
 
 def test_factor_file() -> None:

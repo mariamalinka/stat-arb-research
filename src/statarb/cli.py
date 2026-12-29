@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import json
 import logging
-import time
 import urllib.request
 from pathlib import Path
 
 import pandas as pd
 
 from statarb.config import DataConfig, load_data_config
-from statarb.data import candidates, coverage, factors, prices, quality, universe
+from statarb.data import candidates, coverage, factors, prices, profiles, quality, universe
 from statarb.data.calendar import trading_sessions
 from statarb.data.store import RawStore
 
@@ -41,7 +39,7 @@ class Pipeline:
         return path.read_bytes()
 
     def _removals(self) -> pd.DataFrame:
-        html = self._fetch(coverage.SP500_URL, "sp500.html").decode("utf-8")
+        html = self._fetch(coverage.SP500_URL, "sp500_changes.html").decode("utf-8")
         return coverage.parse_sp500_removals(html)
 
     def candidates(self) -> None:
@@ -52,6 +50,9 @@ class Pipeline:
         removed = self._removals().drop_duplicates("ticker", keep="last")
         removed = removed[~removed["ticker"].isin(listed["ticker"])][["ticker", "name"]]
         removed["company"] = removed["name"].map(candidates.company_key)
+        # Former members are downloaded only to count the gap. Where Yahoo still answers for a
+        # ticker that is no longer listed, the prices belong to another security.
+        listed["listed"], removed["listed"] = "yes", "no"
         table = pd.concat([listed, removed], ignore_index=True)
         table.to_csv(self.out / "candidates.csv", index=False)
         log.info("%d listed stocks and %d former index members", len(listed), len(removed))
@@ -98,43 +99,35 @@ class Pipeline:
 
     def universe(self) -> None:
         store = RawStore(self.raw)
-        issues = pd.read_csv(self.out / "quality_issues.csv")
-        excluded = quality.excluded_tickers(issues)
+        issues = pd.read_csv(self.out / "quality_issues.csv", keep_default_na=False)
+        excluded = quality.excluded_tickers(issues) | set(self.config.manual.exclude)
+        listed = self._candidates().query("listed == 'yes'")
         sessions = trading_sessions(self.config.start, self.config.end)
-        frames = {t: store.load(t) for t in store.entries if t not in excluded}
+        names = [t for t in listed["ticker"] if t in store.entries and t not in excluded]
+        frames = {t: store.load(t) for t in names}
         panel = universe.Panel.build(frames, sessions)
         dates = universe.formation_dates(sessions, self.config.universe)
-        names = universe.shortlist(panel, dates, self.config.universe)
-        listed = self._candidates()
+        shortlist = universe.shortlist(panel, dates, self.config.universe)
+        company_profiles = profiles.load_profiles(shortlist, self.raw / "profiles.json")
+        company_profiles |= {
+            t: profiles.Profile(**p) for t, p in self.config.manual.profiles.items()
+        }
         table = universe.build_universe(
             panel,
             dates,
             dict(zip(listed["ticker"], listed["company"], strict=True)),
-            self._industries(names),
+            company_profiles,
             self.config.universe,
         )
         table.to_parquet(self.out / "universe.parquet")
+        review = quality.items_to_review(issues, table)
+        review.to_csv(self.out / "items_to_review.csv", index=False)
+        log.info("%d suspicious days to review by hand", len(review))
         log.info("universe: %d dates, %d different stocks", len(dates), table["ticker"].nunique())
 
     def _candidates(self) -> pd.DataFrame:
         # keep_default_na: "NA" and "NAN" are valid tickers.
         return pd.read_csv(self.out / "candidates.csv", dtype=str, keep_default_na=False)
-
-    def _industries(self, tickers: list[str]) -> dict[str, str]:
-        """Yahoo's current industry for each ticker, saved so a second run resumes."""
-        import yfinance as yf
-
-        path = self.raw / "industries.json"
-        known: dict[str, str] = json.loads(path.read_text("utf-8")) if path.exists() else {}
-        pending = [t for t in tickers if t not in known]
-        for count, ticker in enumerate(pending, start=1):
-            info = yf.Ticker(ticker).info
-            known[ticker] = str(info.get("industry") or "")
-            if count % 25 == 0 or count == len(pending):
-                path.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
-                log.info("industry for %d of %d tickers", count, len(pending))
-            time.sleep(0.2)
-        return known
 
 
 def main(argv: list[str] | None = None) -> None:

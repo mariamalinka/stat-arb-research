@@ -48,6 +48,11 @@ def check_prices(
         f"{config.stale_run} sessions with no volume and the same close",
     )
 
+    # Yahoo sometimes enters a spin-off both as a split and as a dividend, which counts it twice.
+    payout = frame["dividend"] / frame["close"].shift(1)
+    doubled = (frame["split"] > 0) & (payout > config.max_split_day_dividend)
+    report(index[doubled], "split_and_dividend", "review", "spin-off possibly counted twice")
+
     returns = total_return(frame)
     split_days = set(index[frame["split"] > 0])
     for day, value in returns[returns.abs() > config.max_abs_move].items():
@@ -56,6 +61,23 @@ def check_prices(
             (ticker, pd.Timestamp(str(day)), "large_move", "review", f"{value:+.1%}{note}")
         )
     return pd.DataFrame(issues, columns=ISSUE_COLUMNS)
+
+
+def items_to_review(issues: pd.DataFrame, universe: pd.DataFrame) -> pd.DataFrame:
+    """Suspicious returns that can affect the study, for a person to judge.
+
+    A stock matters from 12 months before it is selected until 6 months after, which are the
+    formation and trading windows. Days outside them never enter a calculation.
+    """
+    columns = ["ticker", "date", "check", "detail"]
+    moves = issues.loc[issues["check"].isin(["large_move", "split_and_dividend"]), columns].copy()
+    moves["date"] = pd.to_datetime(moves["date"])
+    merged = moves.merge(universe[["ticker", "formation_date"]], on="ticker")
+    relevant = merged["date"].between(
+        merged["formation_date"] - pd.DateOffset(months=12),
+        merged["formation_date"] + pd.DateOffset(months=6),
+    )
+    return merged.loc[relevant, columns].drop_duplicates(ignore_index=True)
 
 
 def excluded_tickers(issues: pd.DataFrame) -> set[str]:

@@ -14,7 +14,12 @@ import pandas as pd
 
 from statarb.data.store import Entry
 
-SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+SP500_URL = "https://en.wikipedia.org/wiki/Historical_components_of_the_S%26P_500"
+
+# These tickers had prices before the removal date, but the prices belong to a later user of the
+# ticker. For example, GENZ is now a fund, not Genzyme. Found by comparing company names by hand
+# in December 2026.
+REUSED = {"CPWR", "EP", "GENZ", "KG", "SII", "SUN", "T"}
 
 # Removal dates and last trading dates differ by a few days.
 TOLERANCE = pd.Timedelta(days=30)
@@ -51,7 +56,7 @@ def classify_removals(
 
     - covered: prices run from before the removal up to it
     - partial: prices stop well before the removal
-    - reused: prices begin after the removal, so they belong to another company
+    - reused: the prices belong to another company that took over the ticker
     - missing: the source has no prices
     """
 
@@ -59,7 +64,7 @@ def classify_removals(
         entry = entries.get(row["ticker"])
         if entry is None:
             return "missing"
-        if pd.Timestamp(entry.first) > row["date"]:
+        if row["ticker"] in REUSED or pd.Timestamp(entry.first) > row["date"]:
             return "reused"
         if pd.Timestamp(entry.last) < row["date"] - TOLERANCE:
             return "partial"

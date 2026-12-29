@@ -30,12 +30,12 @@ and it continues where it stopped. Settings are in [configs/data.yaml](configs/d
 
 | Step of `statarb data` | Result |
 |---|---|
-| `candidates` | Common stocks listed today, plus former S&P 500 members |
+| `candidates` | Common stocks listed today, plus former S&P 500 members for the `coverage` count |
 | `download` | One read-only price file per stock, with checksum and download time |
 | `factors` | Daily Fama-French factors and momentum |
-| `check` | Every data problem found, including moves above 40% to review by hand |
+| `check` | Every data problem found, by stock and date |
 | `coverage` | How many former S&P 500 members have no prices |
-| `universe` | The 300 most liquid stocks at the start of each month |
+| `universe` | The 300 most liquid stocks at the start of each month, and the suspicious days to review by hand |
 
 ## Design choices
 
@@ -48,8 +48,10 @@ and it continues where it stopped. Settings are in [configs/data.yaml](configs/d
 
 ## Limitations
 
-The data is free and incomplete: many companies that failed or were taken over are missing. Results
-will be an optimistic estimate, and the size of the gap is measured rather than ignored. Daily data
+The data is free and incomplete: the universe contains only companies that are still listed today.
+Of 352 removals from the S&P 500 between 2004 and 2025, Yahoo has the right company's prices for
+100. Every one of the other 252 is missing, or its ticker now belongs to another security. Results
+will therefore be an optimistic estimate. Daily data
 cannot show intraday execution, market impact or real borrow availability.
 
 Raw data is not included, because its terms do not allow redistribution.
