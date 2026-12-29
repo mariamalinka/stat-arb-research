@@ -32,4 +32,5 @@ def test_shipped_configurations_load() -> None:
     assert all(fix.reason for fixes in config.manual.returns.values() for fix in fixes)
     strategies = [load_strategy_config(p) for p in sorted((CONFIGS / "strategies").glob("*.yaml"))]
     assert len(strategies) <= 15
-    assert [s.entry_threshold for s in strategies if s.model == "distance"] == [1.5, 2.0, 2.5]
+    assert len(strategies) == 15
+    assert {s.entry_threshold for s in strategies} == {1.5, 2.0, 2.5}

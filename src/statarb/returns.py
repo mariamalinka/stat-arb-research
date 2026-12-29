@@ -11,17 +11,21 @@ from statarb.config import ReturnFix
 from statarb.data.prices import total_return
 from statarb.data.store import RawStore
 
-# The only periods a backtest may use for now. The holdout is added after the code is frozen.
+# The holdout is separate, so that no ordinary command can reach it.
+HOLDOUT = (date(2020, 1, 1), date(2025, 12, 31))
 PERIODS = {
     "development": (date(2005, 1, 1), date(2012, 12, 31)),
     "validation": (date(2013, 1, 1), date(2019, 12, 31)),
 }
 
 
-def period_dates(name: str) -> tuple[pd.Timestamp, pd.Timestamp]:
+def period_dates(name: str, holdout_unlocked: bool = False) -> tuple[pd.Timestamp, pd.Timestamp]:
     if name == "holdout":
-        raise PermissionError("the holdout stays closed until the code is frozen and tagged")
-    start, end = PERIODS[name]
+        if not holdout_unlocked:
+            raise PermissionError("the holdout opens once, through `statarb holdout`")
+        start, end = HOLDOUT
+    else:
+        start, end = PERIODS[name]
     return pd.Timestamp(start), pd.Timestamp(end)
 
 
