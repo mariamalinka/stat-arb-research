@@ -4,8 +4,9 @@ Conventions, shared by all models:
 
 - A signal uses prices up to the close of day t. It is traded at the close of day t + delay, and
   earns its first return on the day after that.
-- A pair has $1 of committed capital. A trade opens with $1 long and $1 short, and the shares then
-  stay fixed until the exit. Gains are not reinvested.
+- A pair has $1 of committed capital. A trade opens with $2 in its two legs together. Models with a
+  drifting hedge ratio rebalance every day, the others keep the shares until the exit. Gains are
+  not reinvested.
 - Every position is closed at the last close of its trading window.
 
 The simulation records what was traded and what was borrowed. Costs are proportional to these, so
@@ -14,13 +15,16 @@ they are applied afterwards and one simulation covers every cost scenario.
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from statarb.config import StrategyConfig
-from statarb.selection import distance_pairs, same_industry_pairs, spread_zscore
+from statarb.models import PairSignal, distance, fixed_ols, kalman, rolling_ols
+from statarb.selection import cointegrated_pairs, distance_pairs, same_industry_pairs
 
 SESSIONS_PER_YEAR = 252
 DELISTING_RETURN = -0.30  # assumed loss on a long leg whose prices stop
@@ -66,18 +70,22 @@ def simulate_pair(
     delay: int,
     closes: bool = True,
     last_prices: tuple[int, int] | None = None,
+    weights: tuple[np.ndarray, np.ndarray] | None = None,
+    rebalance: bool = False,
 ) -> pd.DataFrame:
     """Trade one pair through its window.
 
     `closes` says whether the last row is the end of the trading window. It is False when the
     data ends first, and an open position is then only marked to market. `last_prices` gives the
-    row of each stock's final price, for stocks that disappear during the window.
+    row of each stock's final price, for stocks that disappear during the window. `weights` are the
+    dollars wanted in each leg, $1 each by default.
 
     Returns one row per day: the value of both legs after trading, cash before costs, the gross
     profit, the dollars traded and the dollars held short overnight.
     """
     size = len(wanted)
     ends = last_prices or (size, size)
+    dollars = weights or (np.ones(size), np.ones(size))
     legs = [(np.nan_to_num(returns_a), ends[0] + 1), (np.nan_to_num(returns_b), ends[1] + 1)]
     last = size - 1
     value = [0.0, 0.0]
@@ -100,8 +108,10 @@ def simulate_pair(
         if delisted or (closes and t == last):
             target = 0
         traded = 0.0
-        if target != state:
-            new = [float(target), -float(target)]
+        if target != state or (rebalance and target != 0):
+            new = [0.0, 0.0]
+            if target != 0:
+                new = [target * dollars[0][t - delay], -target * dollars[1][t - delay]]
             traded = sum(abs(n - v) for n, v in zip(new, value, strict=True))
             cash -= sum(n - v for n, v in zip(new, value, strict=True))
             value, state = new, target
@@ -125,22 +135,57 @@ class Result:
         return net.groupby(level="date").mean().rename("return")
 
 
+def _choose_pairs(
+    formation: pd.DataFrame,
+    candidates: list[tuple[str, str]],
+    config: StrategyConfig,
+    placebo: np.random.Generator | None,
+) -> tuple[pd.DataFrame, int]:
+    """The pairs to trade, and how many of the candidates pass the multiple-testing control."""
+    n = config.pairs
+    if placebo is not None:
+        picked = sorted(placebo.choice(len(candidates), min(n, len(candidates)), replace=False))
+        candidates = [candidates[i] for i in picked]
+    if config.model == "distance":
+        return distance_pairs(formation, candidates, n), 0
+    return cointegrated_pairs(formation, candidates, n, config.min_reversion)
+
+
+def _signals(
+    model: str, a: np.ndarray, b: np.ndarray, days: int, pair: dict[Hashable, Any]
+) -> PairSignal:
+    if model == "distance":
+        return distance(a, b, days, pair["mean"], pair["std"])
+    log_a, log_b = (np.log1p(np.nan_to_num(r)).cumsum() for r in (a, b))
+    if model == "ols":
+        return fixed_ols(log_a, log_b, days, pair["alpha"], pair["beta"], pair["std"])
+    if model == "rolling_ols":
+        return rolling_ols(log_a, log_b, days)
+    return kalman(log_a, log_b, days)
+
+
 def run_backtest(
     returns: pd.DataFrame,
     universe: pd.DataFrame,
     config: StrategyConfig,
     start: pd.Timestamp,
     end: pd.Timestamp,
+    placebo_seed: int | None = None,
+    ignored_pairs: frozenset[frozenset[str]] = frozenset(),
 ) -> Result:
     """Form a portfolio at every formation date and trade it for the trading window.
 
     Portfolios formed shortly before `start` are included, because their windows reach into the
     period. Only days within the period are kept.
+
+    With a placebo seed, the pairs are drawn at random from the same candidates instead of ranked.
+    Ignored pairs are selected as usual but stay idle.
     """
     if returns.index[-1] > end:
         raise ValueError("returns reach beyond the period; cut them first")
     sessions = pd.DatetimeIndex(returns.index)
     first = start - pd.DateOffset(months=config.trading_months)
+    placebo = None if placebo_seed is None else np.random.default_rng(placebo_seed)
     last_price = {t: int(np.flatnonzero(returns[t].notna())[-1]) for t in returns}
     formation_dates = universe["formation_date"].drop_duplicates()
     formation_dates = formation_dates[(formation_dates > first) & (formation_dates <= end)]
@@ -156,7 +201,9 @@ def run_backtest(
 
         candidates = same_industry_pairs(universe[universe["formation_date"] == date])
         names = sorted({t for pair in candidates for t in pair})
-        pairs = distance_pairs(returns.loc[in_formation, names], candidates, config.pairs)
+        formation = returns.loc[in_formation, names]
+        pairs, survivors = _choose_pairs(formation, candidates, config, placebo)
+        pairs["tested"], pairs["survivors"] = len(candidates), survivors
         pairs.insert(0, "formation_date", date)
         chosen.append(pairs)
 
@@ -164,11 +211,13 @@ def run_backtest(
         history = returns.loc[in_formation | in_trading]
         total = np.zeros((len(days), 4))
         offset = int(np.flatnonzero(in_trading)[0])
-        columns = (pairs[c].tolist() for c in ("a", "b", "mean", "std"))
-        for name_a, name_b, mean, std in zip(*columns, strict=True):
+        for pair in pairs.to_dict("records"):
+            name_a, name_b = pair["a"], pair["b"]
+            if frozenset((name_a, name_b)) in ignored_pairs:
+                continue
             a, b = history[name_a].to_numpy(), history[name_b].to_numpy()
-            zscore = spread_zscore(a, b, mean, std)[-len(days) :]
-            wanted = signal(zscore, config.entry_threshold)
+            signals = _signals(config.model, a, b, len(days), pair)
+            wanted = signal(signals.zscore, config.entry_threshold)
             result = simulate_pair(
                 a[-len(days) :],
                 b[-len(days) :],
@@ -176,11 +225,13 @@ def run_backtest(
                 config.delay,
                 closes,
                 (last_price[name_a] - offset, last_price[name_b] - offset),
+                (signals.weight_a, signals.weight_b),
+                signals.rebalance,
             )
             is_open = result["value_a"].to_numpy() != 0
             total += np.column_stack([result[["gross", "traded", "short"]].to_numpy(), is_open])
             trades.extend(_trades(result, days, date, name_a, name_b, wanted, config.delay))
-        frame = pd.DataFrame(total / len(pairs), columns=["gross", "traded", "short", "open"])
+        frame = pd.DataFrame(total / config.pairs, columns=["gross", "traded", "short", "open"])
         frame.index = pd.MultiIndex.from_product([[date], days], names=["formation_date", "date"])
         daily.append(frame)
 

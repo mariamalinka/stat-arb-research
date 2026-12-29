@@ -1,0 +1,7 @@
+model: kalman
+entry_threshold: 2.0
+pairs: 20
+formation_months: 12
+trading_months: 6
+delay: 1 # sessions between the signal and the trade
+min_reversion: 8.4 # per year, a half-life under about 21 sessions

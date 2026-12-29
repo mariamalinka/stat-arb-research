@@ -84,9 +84,10 @@ class StrategyConfig:
     formation_months: int
     trading_months: int
     delay: int
+    min_reversion: float | None = None
 
     def __post_init__(self) -> None:
-        if self.model not in {"distance"}:
+        if self.model not in {"distance", "ols", "rolling_ols", "kalman"}:
             raise ValueError(f"unknown model {self.model!r}")
         if self.delay < 1:
             raise ValueError("a signal cannot be traded at the price that produced it")
