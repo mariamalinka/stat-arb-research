@@ -86,20 +86,41 @@ def test_cash_plus_positions_reconciles_every_day(seed: int, delay: int) -> None
 
 
 @settings(max_examples=10, deadline=None)
-@given(day=st.integers(260, 740), seed=st.integers(0, 2**32 - 1))
-def test_no_leakage(market: tuple[pd.DataFrame, pd.DataFrame], day: int, seed: int) -> None:
-    """Changing all returns after a day changes no pair, trade or profit up to that day."""
+@given(month=st.integers(0, 23), offset=st.integers(0, 15), seed=st.integers(0, 2**32 - 1))
+def test_no_leakage(
+    market: tuple[pd.DataFrame, pd.DataFrame], month: int, offset: int, seed: int
+) -> None:
+    """Changing all returns from a day onwards changes nothing that was decided before it.
+
+    With offset 0 that day is a formation date, whose pairs may only use earlier sessions.
+    """
     returns, universe = market
+    dates = universe["formation_date"].unique()
+    first = int(returns.index.get_loc(dates[month])) + offset
     changed = returns.copy()
-    noise = np.random.default_rng(seed).normal(0, 0.05, changed.iloc[day + 1 :].shape)
-    changed.iloc[day + 1 :] = noise
-    cut = returns.index[day]
+    noise = np.random.default_rng(seed).normal(0, 0.05, changed.iloc[first:].shape)
+    changed.iloc[first:] = noise
+    cut = returns.index[first]
 
     before, after = run(returns, universe), run(changed, universe)
-    known = before.daily.index.get_level_values("date") <= cut
+    known = before.daily.index.get_level_values("date") < cut
     pd.testing.assert_frame_equal(before.daily[known], after.daily[known])
     formed = before.pairs["formation_date"] <= cut
     pd.testing.assert_frame_equal(before.pairs[formed], after.pairs[formed])
+
+
+@pytest.mark.parametrize("month", [0, 11, 23])
+def test_pairs_ignore_the_formation_date_itself(
+    market: tuple[pd.DataFrame, pd.DataFrame], month: int
+) -> None:
+    returns, universe = market
+    date = universe["formation_date"].unique()[month]
+    changed = returns.copy()
+    changed.loc[date] = np.linspace(-0.5, 0.5, 12)
+    before, after = run(returns, universe).pairs, run(changed, universe).pairs
+    pd.testing.assert_frame_equal(
+        before[before["formation_date"] == date], after[after["formation_date"] == date]
+    )
 
 
 def test_trade_waits_for_the_next_close(market: tuple[pd.DataFrame, pd.DataFrame]) -> None:

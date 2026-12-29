@@ -3,15 +3,16 @@
 A preregistered study of whether mean-reverting spreads between same-industry US stocks still earn
 a positive return after realistic costs, and whether an adaptive hedge ratio helps.
 
-**Status:** data stage. No backtest has been run, and there are no results yet. The hypotheses,
-rules and limits were fixed first, in [PREREGISTRATION.md](PREREGISTRATION.md).
+**Status:** the distance baseline has run on the development period, 2005–2012, and does not make
+money there ([details](experiments/m0-development.md)). Nothing has been run on later data. The
+hypotheses, rules and limits were fixed first, in [PREREGISTRATION.md](PREREGISTRATION.md).
 
 ## Approach
 
 | Stage | Content | State |
 |---|---|---|
-| 1 | Data, quality checks, point-in-time universe | In progress |
-| 2 | Cost-aware backtester and distance baseline | Planned |
+| 1 | Data, quality checks, point-in-time universe | Done |
+| 2 | Cost-aware backtester and distance baseline | Done |
 | 3 | Cointegration and Kalman filter models, selection on 2013–2019 | Planned |
 | 4 | One run on the 2020–2025 holdout, report | Planned |
 
@@ -23,6 +24,7 @@ Install [uv](https://docs.astral.sh/uv/), then:
 uv sync
 uv run pytest             # needs no download: the tests use artificial prices
 uv run statarb data all   # downloads and prepares the data
+uv run statarb backtest configs/strategies/m0_t20.yaml
 ```
 
 The download covers several thousand stocks. If Yahoo stops answering, run the same command later
@@ -40,7 +42,9 @@ and it continues where it stopped. Settings are in [configs/data.yaml](configs/d
 ## Design choices
 
 - **No look-ahead.** Decisions for a date use only earlier sessions. A test scrambles all later
-  prices and checks that nothing changes.
+  prices and checks that nothing changes. A signal is traded at the next day's close.
+- **Every trial is logged.** `experiments/trials.jsonl` records each run with its commit and the
+  checksum of its data. The holdout is locked in code until the final run.
 - **Prices as traded.** Yahoo restates old prices after every split. The $5 price rule uses prices
   with those splits undone, because otherwise a future split could remove a stock from the past.
 - **Reproducible data.** Yahoo's history changes without notice, so raw files are never overwritten
